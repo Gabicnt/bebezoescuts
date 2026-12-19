@@ -586,3 +586,104 @@ document.addEventListener("DOMContentLoaded", () => {
     attachEvents(currentJobId);
   });
 });
+
+/* ===== UI/UX Bebezão Cuts (fork Gabicnt): temas + select iOS =====
+   Só camada visual: IDs, payload e endpoints do motor intactos. */
+const UI_KEY = "bebezao-ui";
+function uiPrefs(){try{return JSON.parse(localStorage.getItem(UI_KEY)||"{}")}catch(e){return{}}}
+function saveUi(patch){const n={...uiPrefs(),...patch};localStorage.setItem(UI_KEY,JSON.stringify(n));applyUi(n)}
+function applyUi(p=uiPrefs()){
+  const q=new URLSearchParams(location.search);
+  document.documentElement.dataset.theme=q.get("theme")||p.theme||"ios-modern";
+  document.documentElement.dataset.anim=p.anim===false?"off":"on";
+  document.documentElement.dataset.density=p.compact?"compact":"normal";
+  if(p.accent)document.documentElement.style.setProperty("--user-accent",p.accent);
+  else document.documentElement.style.removeProperty("--user-accent");
+  document.querySelectorAll("[data-theme-choice]").forEach(b=>b.classList.toggle("selected",b.dataset.themeChoice===document.documentElement.dataset.theme));
+  document.querySelectorAll("[data-accent]").forEach(b=>b.classList.toggle("selected",(b.dataset.accent||"")===(p.accent||"")));
+  $("cfgAnim").checked=p.anim!==false; $("cfgCompact").checked=!!p.compact;
+  if(p.accent)$("accentCustom").value=p.accent;
+}
+$("configBtn").addEventListener("click",()=>{applyUi();$("configDialog").showModal()});
+document.querySelectorAll("[data-theme-choice]").forEach(b=>b.addEventListener("click",()=>saveUi({theme:b.dataset.themeChoice})));
+document.querySelectorAll("[data-accent]").forEach(b=>b.addEventListener("click",()=>saveUi({accent:b.dataset.accent||""})));
+$("accentCustom").addEventListener("input",e=>saveUi({accent:e.target.value}));
+$("cfgAnim").addEventListener("change",e=>saveUi({anim:e.target.checked}));
+$("cfgCompact").addEventListener("change",e=>saveUi({compact:e.target.checked}));
+$("cfgReset").addEventListener("click",()=>{localStorage.removeItem(UI_KEY);applyUi({})});
+applyUi();
+if(new URLSearchParams(location.search).get("config")==="1")$("configDialog").showModal();
+
+const iosSelectBtns=new Map(); let iosSheetSel=null;
+function iosSelectTitle(sel){
+  const f=sel.closest(".field");
+  const lab=f&&f.querySelector(":scope > label");
+  if(lab){const t=lab.textContent.trim().replace(/\s+/g," "); if(t)return t}
+  return sel.getAttribute("aria-label")||"Escolher";
+}
+function syncIosSelects(){
+  iosSelectBtns.forEach((btn,sel)=>{
+    const opt=sel.selectedOptions[0];
+    const txt=opt?opt.textContent.trim():"—";
+    const val=btn.querySelector(".iosSelectVal");
+    if(val.textContent!==txt)val.textContent=txt;
+    btn.setAttribute("aria-label",iosSelectTitle(sel)+": "+txt);
+  });
+}
+function closeIosSheet(){
+  const sheet=$("iosSheet"),back=$("iosSheetBackdrop");
+  if(sheet.hidden)return;
+  sheet.classList.remove("show");back.classList.remove("show");sheet.style.transform="";
+  setTimeout(()=>{sheet.hidden=true;back.hidden=true},340);iosSheetSel=null;
+}
+function openIosSheet(sel){
+  iosSheetSel=sel;
+  const sheet=$("iosSheet"),back=$("iosSheetBackdrop"),list=$("iosSheetList");
+  $("iosSheetTitle").textContent=iosSelectTitle(sel);list.innerHTML="";
+  [...sel.options].forEach(opt=>{
+    const b=document.createElement("button");b.type="button";
+    b.className="iosSheetOpt"+(opt.selected?" selected":"");
+    b.setAttribute("role","option");b.setAttribute("aria-selected",opt.selected?"true":"false");
+    const span=document.createElement("span");span.textContent=opt.textContent.trim();
+    const check=document.createElement("span");check.className="check";check.textContent="✓";
+    b.append(span,check);
+    b.addEventListener("click",()=>{
+      if(sel.value!==opt.value){sel.value=opt.value;
+        sel.dispatchEvent(new Event("input",{bubbles:true}));
+        sel.dispatchEvent(new Event("change",{bubbles:true}));}
+      syncIosSelects();closeIosSheet();
+    });
+    list.appendChild(b);
+  });
+  sheet.hidden=false;back.hidden=false;sheet.style.transform="";
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{
+    sheet.classList.add("show");back.classList.add("show");
+    const selEl=list.querySelector(".iosSheetOpt.selected");
+    if(selEl)selEl.scrollIntoView({block:"center"});
+  }));
+}
+function initIosSelects(){
+  document.querySelectorAll("select").forEach(sel=>{
+    if(iosSelectBtns.has(sel))return;
+    const btn=document.createElement("button");btn.type="button";btn.className="iosSelectBtn";
+    btn.setAttribute("aria-haspopup","listbox");
+    btn.innerHTML='<span class="iosSelectVal"></span><svg width="11" height="16" viewBox="0 0 11 16" fill="none" aria-hidden="true"><path d="M2 5.5 5.5 2 9 5.5M2 10.5 5.5 14 9 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    sel.classList.add("nativeHidden");sel.setAttribute("aria-hidden","true");sel.tabIndex=-1;
+    sel.after(btn);iosSelectBtns.set(sel,btn);
+    btn.addEventListener("click",e=>{e.preventDefault();openIosSheet(sel)});
+    new MutationObserver(syncIosSelects).observe(sel,{childList:true});
+    sel.addEventListener("change",syncIosSelects);
+  });
+  syncIosSelects();
+}
+initIosSelects();
+$("iosSheetBackdrop").addEventListener("click",closeIosSheet);
+$("iosSheetCancel").addEventListener("click",closeIosSheet);
+addEventListener("keydown",e=>{if(e.key==="Escape")closeIosSheet()});
+(function(){
+  const sheet=$("iosSheet"),grab=$("iosSheetGrab");let startY=null,dy=0;
+  grab.addEventListener("pointerdown",e=>{startY=e.clientY;dy=0;sheet.style.transition="none";grab.setPointerCapture(e.pointerId)});
+  grab.addEventListener("pointermove",e=>{if(startY==null)return;dy=Math.max(0,e.clientY-startY);sheet.style.transform="translateY("+dy+"px)"});
+  const end=()=>{if(startY==null)return;sheet.style.transition="";sheet.style.transform="";if(dy>70)closeIosSheet();startY=null;dy=0};
+  grab.addEventListener("pointerup",end);grab.addEventListener("pointercancel",end);
+})();

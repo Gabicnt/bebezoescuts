@@ -3,15 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>BebezaoCUTS — E:\BebezaoCUTS</title>
+  <title>Bebezão Cuts</title>
+  <link rel="icon" href="/logo-bebezao-cuts.png" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-dot"></div>
+      <img class="brand-logo" src="/logo-bebezao-cuts.png" alt="Bebezão Cuts" />
       <div>
-        <h1>BebezaoCUTS</h1>
+        <h1>Bebezão Cuts</h1>
         <p class="subtitle">Motor 100% local em <code>E:\BebezaoCUTS</code> &bull; Zero disco C:</p>
       </div>
     </div>
@@ -20,6 +21,7 @@
       <button type="button" id="btnRefresh" class="btn btn-ghost">Atualizar Pastas</button>
       <button type="button" id="btnOpenRenders" class="btn btn-ghost">Abrir renders\</button>
       <button type="button" id="btnClearCache" class="btn btn-ghost" title="Limpa cache de cenas, audio e temp">Limpar Cache</button>
+      <button type="button" id="configBtn" class="btn btn-ghost">⚙ Configurações</button>
     </div>
   </header>
 
@@ -420,6 +422,43 @@
     </aside>
   </main>
 
+  <dialog id="configDialog" class="configDialog" aria-labelledby="configTitle">
+  <form method="dialog" class="configSheet">
+    <div class="configHead"><div><h2 id="configTitle">Personalizar</h2><p>Tema, cor e movimento. Fica salvo neste aparelho.</p></div><button class="configClose" value="close" aria-label="Fechar">×</button></div>
+    <h3>Estilo da interface</h3>
+    <div class="themeGrid" role="radiogroup" aria-label="Tema">
+      <button type="button" data-theme-choice="ios-modern"><span class="themeSwatch sw-ios"></span><b>iOS moderno</b><small>Limpo, squircle, blur</small></button>
+      <button type="button" data-theme-choice="ios-skeuo"><span class="themeSwatch sw-skeuo"></span><b>iOS skeuomorphic</b><small>Coisas de verdade, brilho</small></button>
+      <button type="button" data-theme-choice="macos"><span class="themeSwatch sw-mac"></span><b>macOS Aqua</b><small>Pinstripe e botões gel</small></button>
+      <button type="button" data-theme-choice="beos"><span class="themeSwatch sw-beos"></span><b>BeOS</b><small>Aba amarela e bevel</small></button>
+      <button type="button" data-theme-choice="gnome"><span class="themeSwatch sw-gnome"></span><b>GNOME</b><small>Adwaita e flat</small></button>
+    </div>
+    <h3>Cor de destaque</h3>
+    <div class="accentRow">
+      <button type="button" data-accent="" class="accentAuto">Do tema</button>
+      <button type="button" data-accent="#007aff" style="--sw:#007aff" aria-label="Azul"></button>
+      <button type="button" data-accent="#af52de" style="--sw:#af52de" aria-label="Roxo"></button>
+      <button type="button" data-accent="#ff2d55" style="--sw:#ff2d55" aria-label="Rosa"></button>
+      <button type="button" data-accent="#ff9500" style="--sw:#ff9500" aria-label="Laranja"></button>
+      <button type="button" data-accent="#34c759" style="--sw:#34c759" aria-label="Verde"></button>
+      <label class="accentCustom">Outra <input type="color" id="accentCustom" value="#007aff"></label>
+    </div>
+    <div class="configToggles">
+      <label><input type="checkbox" id="cfgAnim" checked> Animações da interface</label>
+      <label><input type="checkbox" id="cfgCompact"> Interface compacta</label>
+    </div>
+    <div class="configFoot"><button type="button" id="cfgReset" class="btn">Restaurar padrão</button><button value="close" class="btn btn-primary">Pronto</button></div>
+  </form>
+</dialog>
+<div id="iosSheetBackdrop" class="iosSheetBackdrop" hidden></div>
+<div id="iosSheet" class="iosSheet" hidden role="dialog" aria-modal="true" aria-labelledby="iosSheetTitle">
+  <div class="iosSheetCard">
+    <div id="iosSheetGrab" class="iosSheetGrab"><span></span></div>
+    <div id="iosSheetTitle" class="iosSheetTitle">Escolher</div>
+    <div id="iosSheetList" class="iosSheetList" role="listbox"></div>
+  </div>
+  <button type="button" id="iosSheetCancel" class="iosSheetCancel">Cancelar</button>
+</div>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -148,6 +148,17 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path == "/app.js":
             self._send_file(DIRS["ui"] / "app.js", "application/javascript; charset=utf-8")
             return
+        if path == "/logo-bebezao-cuts.png":
+            self._send_file(DIRS["ui"] / "logo-bebezao-cuts.png", "image/png")
+            return
+        if path.startswith("/fonts/"):
+            rel = urllib.parse.unquote(path[len("/fonts/"):])
+            target = (DIRS["ui"] / "fonts" / rel).resolve()
+            if (DIRS["ui"] / "fonts").resolve() not in target.parents:
+                self.send_error(HTTPStatus.FORBIDDEN)
+                return
+            self._send_file(target)
+            return
         if path.startswith("/renders/"):
             rel = urllib.parse.unquote(path[len("/renders/") :])
             target = (DIRS["renders"] / rel).resolve()
