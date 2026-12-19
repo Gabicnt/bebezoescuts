@@ -1,0 +1,317 @@
+"""Geracao de legendas .ass com estetica minimalista (bounce, fade, escala vertical) e bloco opcional de CTA."""
+
+from __future__ import annotations
+
+import struct
+import textwrap
+from pathlib import Path
+from typing import Any, Optional
+
+
+def read_font_family_name(font_path: Path) -> str:
+    """Le o nome da familia tipografica diretamente da tabela 'name' de um arquivo TTF/OTF."""
+    try:
+        data = font_path.read_bytes()
+        if len(data) < 12:
+            return font_path.stem
+        num_tables = struct.unpack(">H", data[4:6])[0]
+        name_offset = 0
+        for i in range(num_tables):
+            off = 12 + i * 16
+            if off + 16 > len(data):
+                break
+            tag = data[off : off + 4]
+            if tag == b"name":
+                name_offset = struct.unpack(">I", data[off + 8 : off + 12])[0]
+                break
+        if not name_offset or name_offset + 6 > len(data):
+            return font_path.stem
+
+        count, str_offset = struct.unpack(">HH", data[name_offset + 2 : name_offset + 6])
+        storage_base = name_offset + str_offset
+        candidates: dict[int, str] = {}
+
+        for i in range(count):
+            rec_off = name_offset + 6 + i * 12
+            if rec_off + 12 > len(data):
+                break
+            platform_id, encoding_id, _, name_id, length, offset = struct.unpack(
+                ">HHHHHH", data[rec_off : rec_off + 12]
+            )
+            if name_id not in (1, 16):
+                continue
+            s_start = storage_base + offset
+            s_end = s_start + length
+            if s_end > len(data):
+                continue
+            raw_bytes = data[s_start:s_end]
+            if platform_id in (0, 3):
+                decoded = raw_bytes.decode("utf-16-be", errors="ignore").strip("\x00").strip()
+            else:
+                decoded = raw_bytes.decode("latin-1", errors="ignore").strip("\x00").strip()
+            if decoded and name_id not in candidates:
+                candidates[name_id] = decoded
+
+        return candidates.get(16) or candidates.get(1) or font_path.stem
+    except OSError:
+        return font_path.stem
+
+
+def _fmt_ass_time(sec: float) -> str:
+    sec = max(0.0, sec)
+    cs_total = int(round(sec * 100))
+    cs = cs_total % 100
+    s_total = cs_total // 100
+    s = s_total % 60
+    m_total = s_total // 60
+    m = m_total % 60
+    h = m_total // 60
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+def _escape_ass_text(text: str) -> str:
+    return (
+        text.replace("\\", r"\\")
+        .replace("{", r"\{")
+        .replace("}", r"\}")
+    )
+
+
+def _wrap_short_phrase(text: str, max_chars: int) -> str:
+    wrapped = textwrap.wrap(text.strip(), width=max(14, max_chars), break_long_words=False)
+    if not wrapped:
+        return text.strip()
+    if len(wrapped) > 2:
+        # Mantem no maximo 2 linhas curtas e equilibradas
+        mid = len(text) // 2
+        best_split = text.rfind(" ", 0, mid + 6)
+        if best_split <= 0:
+            best_split = text.find(" ", mid)
+        if best_split > 0:
+            return f"{_escape_ass_text(text[:best_split].strip())}\\N{_escape_ass_text(text[best_split + 1:].strip())}"
+    return r"\N".join(_escape_ass_text(line) for line in wrapped[:2])
+
+
+def generate_ass_file(
+    out_path: Path,
+    cues: list[dict[str, Any]],
+    width: int,
+    height: int,
+    total_duration: float,
+    font_name: str = "Comic Sans MS",
+    lowercase: bool = True,
+    font_size_pct: float = 5.8,
+    scale_y: float = 1.10,
+    vertical_pos_pct: float = 14.0,
+    alignment: int = 5,
+    bounce_ms: int = 115,
+    fade_in_ms: int = 90,
+    fade_out_ms: int = 150,
+    cta_mode: str = "off",
+    track_title: str = "",
+    artist_name: str = "",
+    cta_text: str = "Ouça no Spotify",
+    cta_outro_dur: float = 2.8,
+    outro_start: Optional[float] = None,
+    has_cover: bool = False,
+) -> Path:
+    """Escreve um arquivo .ass estilizado (legendas com mapa 3x3 + identidade/CTA opcional)."""
+    base_font_px = max(14, int(round(width * (font_size_pct / 100.0))))
+    margin_lr = max(16, int(round(width * 0.08)))
+    ass_align = alignment if 1 <= alignment <= 9 else 5
+
+    eff_pos_pct = vertical_pos_pct
+    if cta_mode == "overlay" and ass_align in (7, 8, 9) and eff_pos_pct < 20.0:
+        eff_pos_pct = 20.0
+
+    margin_v = 0 if ass_align in (4, 5, 6) else max(10, int(round(height * (eff_pos_pct / 100.0))))
+    outline_px = round(max(1.0, width * 0.0028), 2)
+    shadow_px = round(max(1.5, width * 0.0048), 2)
+    scale_y_pct = max(70, min(180, int(round(scale_y * 100))))
+
+    title_px = max(15, int(round(width * 0.052)))
+    artist_px = max(12, int(round(width * 0.038)))
+    cta_px = max(12, int(round(width * 0.036)))
+
+    ov_title_px = max(13, int(round(width * 0.040)))
+    ov_artist_px = max(11, int(round(width * 0.031)))
+    ov_cta_px = max(10, int(round(width * 0.028)))
+
+    header = f"""[Script Info]
+ScriptType: v4.00+
+PlayResX: {width}
+PlayResY: {height}
+ScaledBorderAndShadow: yes
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Lyric,{font_name},{base_font_px},&H00FFFFFF,&H00FFFFFF,&H78000000,&H90000000,0,0,0,0,100,{scale_y_pct},0,0,1,{outline_px},{shadow_px},{ass_align},{margin_lr},{margin_lr},{margin_v},1
+Style: OutroTitle,Arial,{title_px},&H00FFFFFF,&H00FFFFFF,&H80000000,&H90000000,-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,24,24,10,1
+Style: OutroArtist,Arial,{artist_px},&H00D4D4D4,&H00FFFFFF,&H80000000,&H90000000,0,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,24,24,10,1
+Style: OutroCTA,Arial,{cta_px},&H000A0A0A,&H000A0A0A,&H0060D71D,&H0060D71D,-1,0,0,0,100,100,0,0,1,0,0,5,24,24,10,1
+Style: OvTitle,Arial,{ov_title_px},&H00FFFFFF,&H00FFFFFF,&H90000000,&H90000000,-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},4,10,10,10,1
+Style: OvArtist,Arial,{ov_artist_px},&H00E0E0E0,&H00FFFFFF,&H90000000,&H90000000,0,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},4,10,10,10,1
+Style: OvCTA,Arial,{ov_cta_px},&H000A0A0A,&H000A0A0A,&H0060D71D,&H0060D71D,-1,0,0,0,100,100,0,0,1,0,0,5,10,10,10,1
+Style: DrawShape,Arial,10,&H0060D71D,&H0060D71D,&H0060D71D,&H0060D71D,0,0,0,0,100,100,0,0,1,0,0,7,0,0,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+
+    lines: list[str] = [header.rstrip("\n")]
+    max_chars = 24 if width < 600 else 28
+
+    t1 = max(25, int(round(bounce_ms * 0.55)))
+    t2 = max(t1 + 25, bounce_ms)
+    sy_low = max(60, int(round(scale_y_pct * 0.86)))
+    sy_high = min(220, int(round(scale_y_pct * 1.07)))
+
+    # Coordenadas exatas de ancora ASS para garantir alinhamento pixel-a-pixel (ex.: 5 = centro absoluto)
+    if ass_align in (1, 4, 7):
+        pos_x = margin_lr
+    elif ass_align in (3, 6, 9):
+        pos_x = width - margin_lr
+    else:
+        pos_x = width // 2
+
+    if ass_align in (7, 8, 9):
+        pos_y = margin_v
+    elif ass_align in (4, 5, 6):
+        pos_y = height // 2
+    else:
+        pos_y = height - margin_v
+
+    if cta_mode == "outro":
+        eff_outro_start = outro_start if outro_start is not None else max(0.0, total_duration - cta_outro_dur)
+    else:
+        eff_outro_start = total_duration + 10.0
+
+    for cue in cues:
+        c_start = cue["start"]
+        c_end = cue["end"]
+        if cta_mode == "outro":
+            # Esconde legenda suavemente caso a outro comece antes do fim de alguma frase
+            if c_start >= eff_outro_start - 0.05:
+                continue
+            c_end = min(c_end, eff_outro_start)
+        if c_end - c_start < 0.08:
+            continue
+
+        raw_txt = cue["text"].lower() if lowercase else cue["text"]
+        wrapped = _wrap_short_phrase(raw_txt, max_chars=max_chars)
+
+        if bounce_ms > 0:
+            fx = (
+                f"{{\\an{ass_align}\\pos({pos_x},{pos_y})"
+                f"\\fad({fade_in_ms},{fade_out_ms})"
+                f"\\fscx86\\fscy{sy_low}"
+                f"\\t(0,{t1},0.6,\\fscx107\\fscy{sy_high})"
+                f"\\t({t1},{t2},0.7,\\fscx100\\fscy{scale_y_pct})}}"
+            )
+        else:
+            fx = f"{{\\an{ass_align}\\pos({pos_x},{pos_y})\\fad({fade_in_ms},{fade_out_ms})}}"
+
+        lines.append(
+            f"Dialogue: 2,{_fmt_ass_time(c_start)},{_fmt_ass_time(c_end)},Lyric,,0,0,0,,{fx}{wrapped}"
+        )
+
+    # Bloco de Identidade e CTA (Modo Outro - Projeto 1)
+    if cta_mode == "outro" and (track_title or artist_name or cta_text):
+        s_str = _fmt_ass_time(eff_outro_start)
+        e_str = _fmt_ass_time(total_duration)
+        cx = width // 2
+        base_y = int(round(height * (0.60 if has_cover else 0.44)))
+
+        if track_title:
+            lines.append(
+                f"Dialogue: 4,{s_str},{e_str},OutroTitle,,0,0,0,,"
+                f"{{\\pos({cx},{base_y})\\fad(260,120)}}{_escape_ass_text(track_title)}"
+            )
+        if artist_name:
+            ay = base_y + int(round(title_px * 1.15))
+            lines.append(
+                f"Dialogue: 4,{s_str},{e_str},OutroArtist,,0,0,0,,"
+                f"{{\\pos({cx},{ay})\\fad(260,120)}}{_escape_ass_text(artist_name)}"
+            )
+        if cta_text:
+            pill_w = min(int(width * 0.78), max(int(width * 0.44), int(len(cta_text) * cta_px * 0.62 + cta_px * 1.8)))
+            pill_h = int(round(cta_px * 1.95))
+            py = base_y + int(round(title_px * 2.65))
+            px0 = cx - pill_w // 2
+            py0 = py - pill_h // 2
+            r = min(pill_h // 2, 18)
+            x1, y1 = px0 + pill_w, py0 + pill_h
+            # Desenha pilula verde Spotify arredondada via ASS drawing
+            pill_vec = (
+                f"m {px0 + r} {py0} "
+                f"l {x1 - r} {py0} b {x1} {py0} {x1} {py0} {x1} {py0 + r} "
+                f"l {x1} {y1 - r} b {x1} {y1} {x1} {y1} {x1 - r} {y1} "
+                f"l {px0 + r} {y1} b {px0} {y1} {px0} {y1} {px0} {y1 - r} "
+                f"l {px0} {py0 + r} b {px0} {py0} {px0} {py0} {px0 + r} {py0}"
+            )
+            lines.append(
+                f"Dialogue: 3,{s_str},{e_str},DrawShape,,0,0,0,,"
+                f"{{\\pos(0,0)\\fad(300,120)\\p1}}{pill_vec}{{\\p0}}"
+            )
+            lines.append(
+                f"Dialogue: 5,{s_str},{e_str},OutroCTA,,0,0,0,,"
+                f"{{\\pos({cx},{py})\\fad(300,120)}}{_escape_ass_text(cta_text)}"
+            )
+
+    # Bloco de Identidade e CTA (Modo Overlay discreto no topo)
+    elif cta_mode == "overlay" and (track_title or artist_name or cta_text):
+        s_str = _fmt_ass_time(0.0)
+        e_str = _fmt_ass_time(total_duration)
+        pad = max(12, int(round(width * 0.045)))
+        cover_sz = int(round(width * 0.13)) if has_cover else 0
+        text_x = pad + (cover_sz + max(8, pad // 2) if has_cover else 0)
+        card_h = max(cover_sz + 8, int(round(ov_title_px * 3.1)))
+        card_y0 = pad
+        card_w = width - pad * 2
+        r = 12
+        x0, y0, x1, y1 = pad - 6, card_y0 - 4, pad + card_w + 6, card_y0 + card_h + 4
+        bg_vec = (
+            f"m {x0 + r} {y0} l {x1 - r} {y0} b {x1} {y0} {x1} {y0} {x1} {y0 + r} "
+            f"l {x1} {y1 - r} b {x1} {y1} {x1} {y1} {x1 - r} {y1} "
+            f"l {x0 + r} {y1} b {x0} {y1} {x0} {y1} {x0} {y1 - r} "
+            f"l {x0} {y0 + r} b {x0} {y0} {x0} {y0} {x0 + r} {y0}"
+        )
+        lines.append(
+            f"Dialogue: 3,{s_str},{e_str},DrawShape,,0,0,0,,"
+            f"{{\\pos(0,0)\\1c&H00000000&\\3c&H00000000&\\1a&H6E&\\fad(200,200)\\p1}}{bg_vec}{{\\p0}}"
+        )
+        if track_title:
+            lines.append(
+                f"Dialogue: 4,{s_str},{e_str},OvTitle,,0,0,0,,"
+                f"{{\\pos({text_x},{card_y0 + int(card_h * 0.30)})\\fad(200,200)}}{_escape_ass_text(track_title)}"
+            )
+        if artist_name:
+            lines.append(
+                f"Dialogue: 4,{s_str},{e_str},OvArtist,,0,0,0,,"
+                f"{{\\pos({text_x},{card_y0 + int(card_h * 0.68)})\\fad(200,200)}}{_escape_ass_text(artist_name)}"
+            )
+        if cta_text:
+            pill_w = min(int(width * 0.42), max(int(width * 0.24), int(len(cta_text) * ov_cta_px * 0.60 + ov_cta_px * 1.4)))
+            pill_h = int(round(ov_cta_px * 1.9))
+            cx = width - pad - pill_w // 2
+            cy = card_y0 + card_h // 2
+            px0, py0, px1, py1 = cx - pill_w // 2, cy - pill_h // 2, cx + pill_w // 2, cy + pill_h // 2
+            pr = min(pill_h // 2, 12)
+            p_vec = (
+                f"m {px0 + pr} {py0} l {px1 - pr} {py0} b {px1} {py0} {px1} {py0} {px1} {py0 + pr} "
+                f"l {px1} {py1 - pr} b {px1} {py1} {px1} {py1} {px1 - pr} {py1} "
+                f"l {px0 + pr} {py1} b {px0} {py1} {px0} {py1} {px0} {py1 - pr} "
+                f"l {px0} {py0 + pr} b {px0} {py0} {px0} {py0} {px0 + pr} {py0}"
+            )
+            lines.append(
+                f"Dialogue: 4,{s_str},{e_str},DrawShape,,0,0,0,,"
+                f"{{\\pos(0,0)\\fad(200,200)\\p1}}{p_vec}{{\\p0}}"
+            )
+            lines.append(
+                f"Dialogue: 5,{s_str},{e_str},OvCTA,,0,0,0,,"
+                f"{{\\pos({cx},{cy})\\fad(200,200)}}{_escape_ass_text(cta_text)}"
+            )
+
+    out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return out_path

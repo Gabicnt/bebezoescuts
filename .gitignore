@@ -1,0 +1,24 @@
+# Midias pessoais, renders e caches (nao subir arquivos grandes/privados)
+brutos/*
+!brutos/.gitkeep
+musicas/*
+!musicas/.gitkeep
+renders/*
+!renders/.gitkeep
+assets/*
+!assets/.gitkeep
+cache/*
+!cache/.gitkeep
+temp/*
+!temp/.gitkeep
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.Python
+
+# Sistema / IDE
+Thumbs.db
+desktop.ini
+.DS_Store

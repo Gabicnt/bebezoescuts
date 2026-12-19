@@ -1,0 +1,3 @@
+# BebezaoCUTS - Zero external dependencies required!
+# Roda 100% com biblioteca padrao do Python 3.10+ e FFmpeg/FFprobe no PATH.
+# (Ideal para portabilidade e empacotamento futuro com PyInstaller.)

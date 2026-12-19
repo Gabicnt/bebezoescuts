@@ -1,0 +1,210 @@
+================================================================================
+BEBEZAOCUTS (E:\BebezaoCUTS)
+DOCUMENTO DE HANDOFF COMPLETO PARA NOVA IA / CONTINUIDADE DO PROJETO
+================================================================================
+
+1. OBJETIVO DO PROJETO
+--------------------------------------------------------------------------------
+Estudio local ultra-leve para automatizar videos curtos (TikTok / Reels / Shorts)
+de divulgacao musical com foco em levar ouvintes para o Spotify.
+Une o melhor de dois fluxos anteriores do usuario:
+  - Projeto 1 (estilo "nhac-turbo.mp4"):
+      * Velocidade de renderizacao (Modo Turbo) via FFmpeg direto + seguranca de
+        hardware (limite de threads e prioridade baixa no Windows).
+      * Formato vertical cheio 9:16, cortes ritmicos (no kick/beat) e cartao
+        final de encerramento (Outro) com capa, titulo, artista e CTA
+        ("Ouca no Spotify").
+  - Projeto 2 (estilo "Paminondo - 2am_edit_360p.mp4"):
+      * Direcao de arte minimalista, fluidez e cortes limpos.
+      * Formato 4:5 (incluindo preset leve 360x450 a 24fps), enquadramento suave,
+        cortes sincronizados as frases do .srt, protecao anti-corte-sujo,
+        micro-bounce nos cortes, vinheta global e legenda em caixa baixa
+        (Comic Sans MS) com bounce de entrada e fade-out suave.
+  - Modo Anime (evolucao criada durante a sessao):
+      * Clipes de anime 16:9 com movimento de camera linear A -> B na Etapa 2
+        (antes do crop final, com overscan para nunca gerar bordas pretas),
+        cortes no beat, saltos aleatorios e regra anti-repeticao de direcao.
+
+2. REGRAS CRITICAS DE AMBIENTE E ARMAZENAMENTO (NAO QUEBRAR!)
+--------------------------------------------------------------------------------
+A) REGRA ZERO DISCO C:
+   - O SSD (C:) do usuario tem pouco espaco. TUDO deve ficar, rodar e gravar
+     exclusivamente em E:\BebezaoCUTS.
+   - scripts\config.py e abrir-ui.bat forcam:
+       TEMP=E:\BebezaoCUTS\temp
+       TMP=E:\BebezaoCUTS\temp
+       TMPDIR=E:\BebezaoCUTS\temp
+       PYTHONPYCACHEPREFIX=E:\BebezaoCUTS\cache\pycache
+       PIP_CACHE_DIR=E:\BebezaoCUTS\cache\pip
+       XDG_CACHE_HOME=E:\BebezaoCUTS\cache\xdg
+   - Todo job cria uma subpasta em temp\ e a remove no bloco `finally:` de
+     render_engine.py (limpeza automatica garantida mesmo se houver erro).
+
+B) ZERO DEPENDENCIAS EXTERNAS (100% STDLIB PYTHON + FFMPEG):
+   - O usuario pediu explicitamente ZERO pacotes pip externos para facilitar
+     portabilidade e eventual empacotamento futuro (.exe / PyInstaller).
+   - O sistema usa Python 3.15.2 (via launcher `py -3`, pois `python` puro no
+     PATH aponta para o alias da Microsoft Store) + FFmpeg 9.1 / FFprobe.
+   - Deteccao de kick/beat foi escrita em Python puro (`array('h')`, pipe PCM
+     mono 8 kHz do FFmpeg + fluxo de energia espectral grave).
+
+C) SEGURANCA DE HARDWARE:
+   - Subprocessos rodam com `BELOW_NORMAL_PRIORITY_CLASS` (ou `IDLE_PRIORITY_CLASS`)
+     + `CREATE_NO_WINDOW` no Windows e `-threads` limitavel na UI.
+
+D) SERVIDOR UNICO NA PORTA 8765:
+   - Bug ja resolvido anteriormente: instancias antigas do `server.py` ficavam
+     segurando a porta `8765` com codigo velho em memoria.
+   - `server.py` agora usa `allow_reuse_address = False` + `cache\server.pid`
+     e `abrir-ui.bat` mata qualquer `server.py` antigo antes de subir o novo.
+
+3. ESTRUTURA EXATA DE PASTAS E ARQUIVOS
+--------------------------------------------------------------------------------
+E:\BebezaoCUTS\
+├── abrir-ui.bat                -> Isola env vars em E:\, mata servidor antigo, abre http://127.0.0.1:8765 e inicia server.py
+├── requirements.txt            -> Documenta dependencia zero (Python stdlib + FFmpeg)
+├── HANDOFF_PROJETO_E_PREFERENCIAS.txt -> Este arquivo de documentacao
+├── musicas\                    -> Audios (.wav/.mp3/.m4a), stems de kick (ex: Projectkick_117.mp3) e legendas (.srt)
+├── brutos\                     -> Videos brutos de gameplay ou anime (ex: gameplay7.mp4, Denji..., Makima...)
+├── assets\                     -> Capas (.png/.jpg) e fontes opcionais (.ttf/.otf)
+├── cache\
+│   ├── scenes\                 -> Cache JSON de deteccao de cortes originais por video bruto
+│   ├── audio\                  -> Cache JSON de pulsos de kick detectados
+│   ├── pycache\, xdg\, pip\    -> Caches redirecionados para fora do C:
+│   └── server.pid              -> PID do servidor local ativo
+├── temp\                       -> Pasta temporaria por job (esvaziada apos cada render)
+├── renders\                    -> Saidas finais .mp4
+├── scripts\
+│   ├── __init__.py
+│   ├── config.py               -> Caminhos, presets (4:5 e 9:16), extensoes, CPU_COUNT, env vars
+│   ├── process_utils.py        -> Subprocessos seguros (prioridade Windows, pipe progresso FFmpeg, cleanup_temp_dir)
+│   ├── media_analyzer.py       -> ffprobe + detector de cortes de cena (`gt(scene,thresh)`) + intervalos seguros
+│   ├── beat_srt_sync.py        -> Parser SRT, detector PCM de kicks, timeline de cortes, saltos aleatorios, direcoes anime
+│   ├── subtitle_ass.py         -> Leitor nativo TTF/OTF + gerador .ass (mapa 3x3, bounce, fade, escala Y, Outro/Overlay)
+│   ├── ffmpeg_builder.py       -> Montagem dos filtros da Etapa 2 (segmentos + anime_pan) e composicao final (Etapa 3)
+│   ├── render_engine.py        -> Orquestrador completo (Etapa 1 Analise -> Etapa 2 Normalizacao -> Etapa 3 Final -> Cleanup)
+│   └── server.py               -> Servidor HTTP + SSE + upload/streaming direto em E:\ (porta 8765)
+└── ui\
+    ├── index.html              -> UI dividida em ETAPA 1..5 + perfis rapidos + monitor lateral fixo
+    ├── styles.css              -> Tema escuro moderno, cards arredondados, mapa 3x3, preview verde e display anime
+    └── app.js                  -> Logica da UI, SSE, mapa 3x3 + preview verde, canvas animado A->B do Modo Anime
+
+4. PASSO A PASSO DO PIPELINE DE RENDER (COMO O SISTEMA FUNCIONA POR DENTRO)
+--------------------------------------------------------------------------------
+ETAPA 1 — ANALISE E PLANEJAMENTO (scripts/media_analyzer.py + beat_srt_sync.py)
+  1.1. `probe_media` le duracao, resolucao e FPS do audio e dos videos brutos.
+  1.2. `parse_srt` converte o .srt relativo a `audio_start` ate `target_duration`.
+  1.3. Se `sync_mode` for `kick` ou `hybrid`, `detect_kick_onsets` extrai PCM
+       mono 8 kHz filtrado com `lowpass` (200 Hz se for stem de kick; 145 Hz se
+       for musica completa) via `pipe:1` do FFmpeg (nota: `run_command` precisa
+       sempre capturar stdout/stderr como `bytes` quando `capture_text=False`).
+  1.4. `plan_cut_timeline` cria a sequencia de cortes `[ (t0, t1), ... ]`
+       respeitando `min_cut_dur` e subdividindo trechos maiores que `max_cut_dur`.
+  1.5. Anti-corte sujo: `detect_scene_cuts` (com cache JSON em `cache\scenes\`)
+       acha cortes de camera originais e `build_clean_subtakes` aplica folgas
+       (`margin_after_cut=0.45s`, `margin_before_cut=0.35s`) para nunca cortar em
+       cima de uma troca de cena original nem gerar piscadas.
+  1.6. `assign_clean_clips` faz SALTOS ALEATORIOS reais ao longo do video bruto:
+       - `seed == 0` usa entropia do sistema (`SystemRandom`) a cada render.
+       - Pondera pela duracao dos takes limpos, penaliza trechos ja usados e
+         exige distancia minima do corte anterior (nao avanca sequencialmente).
+  1.7. Se `framing_mode == "anime_pan"`, `assign_anime_directions` sorteia
+       vetores A(ax, ay) -> B(bx, by) usando "sacola" embaralhada com regra
+       anti-repeticao para nunca repetir o mesmo sentido em cortes seguidos.
+
+ETAPA 2 — NORMALIZACAO DE SEGMENTOS E MOVIMENTO ANIME (scripts/ffmpeg_builder.py)
+  IMPORTANTE: O enquadramento e qualquer deslocamento de camera DEVEM acontecer
+  aqui na Etapa 2, ANTES do recorte final para 4:5 ou 9:16!
+  2.1. Modos de enquadramento:
+       - `cover_smart`: escala cobrindo o alvo e recorta com vies superior (0.38).
+       - `fit_soft_stretch`: mistura recorte moderado (45% da diferenca de AR)
+         com esticamento leve suave para preservar sujeito no 4:5.
+       - `blur_pad`: fundo desfocado (`boxblur=20:2`) + quadro inteiro no centro.
+       - `anime_pan` (Modo Anime):
+         * `compute_anime_motion_params(overscan, speed_pct)` converte
+           `anime_speed_pct` (0% a 100%) em `(eff_overscan, travel_x, travel_y)`:
+             - 0% = sem movimento (janela parada no centro).
+             - 50% = equilibrado (vertical suave preservado, horizontal fluido).
+             - 100% = muito rapido (travel ate 0.98 + overscan ampliado).
+         * Normaliza `fps` antes do `crop` para sincronizar o contador `t` com
+           a duracao exata do corte `D_i` e poupar CPU.
+         * Escala com folga (`scale_w x scale_h` = `dst * eff_overscan`) e aplica
+           `crop=dst_w:dst_h:x=...:y=...` deslizando de A ate B com `min/max`
+           travado nos limites da imagem (garante ZERO bordas pretas).
+         * Curva padrao: `linear` (`t / D_i`), com opcoes `ease_out` e `ease_in_out`.
+  2.2. Aplica micro-bounce opcional de entrada (`micro_bounce_ms`, zoom 1.055 -> 1.000).
+  2.3. Salva segmentos curtos `seg_000.mp4`, ... dentro de `E:\BebezaoCUTS\temp\job_*\`.
+
+ETAPA 3 — COMPOSICAO FINAL, VINHETA, LEGENDA ASS E OUTRO (ffmpeg_builder.py + subtitle_ass.py)
+  3.1. Concatena segmentos (`concat` ou `xfade` leve de `0.10s`).
+  3.2. Aplica vinheta global por cima da imagem (`vignette=angle=...`).
+  3.3. Calculo do inicio da Outro (`cta_mode == "outro"`):
+       - Se `cta_outro_trigger == "after_last_srt"` e houver legendas no trecho,
+         `outro_start` inicia NO INSTANTE EXATO em que a ultima legenda do `.srt`
+         desaparece (desde que reste >= 0.45s ate o fim do video).
+       - Aplica fundo escurecido (`drawbox=black@0.68`) + fade-in da capa.
+  3.4. `generate_ass_file` gera `subs.ass`:
+       - Usa mapa 3x3 (`Alignment` 1..9, padrao `5` = centro exato).
+       - BUG CORRIGIDO QUE NAO PODE VOLTAR: cada linha `Dialogue` precisa conter
+         explicitamente `\an{ass_align}\pos(pos_x, pos_y)`! Confiar apenas no
+         `Style` falhou em alguns cenarios de escala/render e fazia a legenda
+         cair perto da borda inferior.
+       - Mantem caixa baixa forcada, bounce de entrada, fade-in/out e `ScaleY`.
+       - Desenha o card/pilula verde Spotify (`#1ed760` / ASS `&H0060D71D`) no
+         Outro ou Overlay discreto no topo.
+  3.5. Renderiza MP4 final em `E:\BebezaoCUTS\renders\` lendo `-progress pipe:1`
+       para atualizar barra de progresso, ETA e logs via SSE em tempo real.
+  3.6. Limpa `temp\job_*` automaticamente no `finally:`.
+
+5. GOSTOS APARENTES, ESTETICA E PREFERENCIAS DO USUARIO
+--------------------------------------------------------------------------------
+Observacoes diretas do comportamento e feedback do usuario ao longo da conversa:
+  1. PREFERENCIAS VISUAIS E ESTILISTICAS:
+     - Gosta de estetica minimalista e limpa no estilo Projeto 2 (`4:5`, `360x450`
+       ou `1080x1350`, `24 fps`, vinheta por cima da imagem, sem poluir a tela
+       durante a musica).
+     - Gosta da legenda em CAIXA BAIXA, fonte `Comic Sans MS`, com sombra suave,
+       escala vertical levemente esticada (`ScaleY ~1.10` a `1.45`) e bounce
+       rapido ao entrar.
+     - Prefere a legenda CENTRALIZADA NO MEIO DA TELA (posicao `5` no mapa 3x3),
+       e pediu controle visual claro para posicionar sem adivinhar numeros.
+     - Adora o encerramento estilo Spotify (Outro com fundo escuro, capa
+       centralizada, titulo, artista e pilula verde "Ouca no Spotify"), mas
+       quer que ele entre EXATAMENTE quando a ultima legenda do .srt sumir.
+  2. PREFERENCIAS DE RITMO E EDICAO:
+     - Detesta repeticao previsivel ou sequencial: quer cortes realmente
+       ALEATORIOS pulando para partes diferentes do video bruto (tanto em
+       gameplays longas como `gameplay7.mp4` quanto em cenas de anime).
+     - No Modo Anime, NAO quer repetir a mesma direcao 2 ou 3 vezes seguidas;
+       quer ritmo de movimento constante (`curva linear`) sincronizado ate o
+       proximo corte no beat, com movimento vertical mais gentil/lento (ja
+       aprovado pelo usuario) e controle de velocidade 0% a 100%.
+     - Usa stems separados de kick (`Projectkick_117.mp3`, `Projectkick_131.mp3`)
+       e clipes de anime em ingles (`Denji`, `Makima`) alem de gameplay (`F-Zero`).
+  3. PREFERENCIAS DE INTERFACE (UI) E FLUXO DE TRABALHO:
+     - Prefere feedback VISUAL e INTUITIVO em vez de parametros abstratos:
+       * Desenhou o mapa 3x3 (vermelho = onde fica / branco = onde nao fica) +
+         preview verde da resolucao (`4:5` ou `9:16`).
+       * Desenhou os quadros Ponto A (inicial) -> Ponto B (final) com moldura
+         tracejada vermelha, retangulo verde e alvo vermelho central para ver
+         a velocidade do movimento anime antes de renderizar.
+     - Valoriza UI organizada em etapas bem separadas, cantos arredondados e
+       visual moderno em tema escuro (cards ETAPA 1..5).
+     - Prioriza hardware leve, execucao 100% local, zero C:, zero dependencias
+       externas e praticidade de 1 clique (`abrir-ui.bat`).
+
+6. PONTOS DE ATENCAO PARA A PROXIMA IA
+--------------------------------------------------------------------------------
+  1. Nunca colocar arquivos temporarios, caches ou saidas em `C:`.
+  2. Nunca introduzir dependencias externas (`pip install`) sem autorizacao
+     explicita do usuario (ele quer poder empacotar/compartilhar no futuro).
+  3. Ao alterar `ui\`, lembre que `server.py` serve arquivos estaticos direto do
+     disco, mas alteracoes em `scripts\*.py` exigem reiniciar `abrir-ui.bat`.
+  4. Em `ffmpeg_builder.py`, qualquer expressao FFmpeg com virgulas (`min(...)`,
+     `max(...)`, `trunc(...)`) precisa estar entre aspas simples `'...'` dentro
+     da string do filtro para o parser do AVFilterGraph nao quebrar.
+  5. Em `process_utils.py`, manter `capture_output=True` mesmo quando
+     `capture_text=False`, senao pipes binarios (como PCM de kick) retornam vazio.
+  6. Preservar a velocidade vertical suave ja aprovada pelo usuario em
+     `compute_anime_motion_params`.
+================================================================================
