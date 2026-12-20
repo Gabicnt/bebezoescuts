@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import json
 import re
 import time
 import uuid
@@ -16,7 +18,7 @@ from scripts.beat_srt_sync import (
     parse_srt,
     plan_cut_timeline,
 )
-from scripts.config import DIRS, QUALITY_PRESETS, VIDEO_EXTENSIONS, ensure_directories_and_env
+from scripts.config import DIRS, QUALITY_PRESETS, VIDEO_EXTENSIONS, clamp_fps, ensure_directories_and_env
 from scripts.ffmpeg_builder import build_final_compose_command, build_segment_command
 from scripts.media_analyzer import probe_media
 from scripts.process_utils import (
@@ -27,10 +29,202 @@ from scripts.process_utils import (
 )
 from scripts.subtitle_ass import generate_ass_file, read_font_family_name
 
+try:  # scripts/extras.py (port Bebezão): opcional.
+    from scripts import extras as _extras
+except Exception:  # noqa: BLE001
+    _extras = None  # type: ignore[assignment]
+
 
 def _sanitize_slug(name: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", name.strip()).strip("._-")
     return cleaned or "projeto"
+
+
+def _supported_kwargs(fn: Any, kwargs: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """Separa kwargs aceitos pela assinatura atual de fn dos ignorados."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return dict(kwargs), []
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(kwargs), []
+    accepted = {k: v for k, v in kwargs.items() if k in params}
+    return accepted, [k for k in kwargs if k not in params]
+
+
+def _load_style_presets() -> list[dict[str, Any]]:
+    fn = getattr(_extras, "load_style_presets", None) if _extras is not None else None
+    if fn is not None:
+        try:
+            data = fn(DIRS["presets"])
+        except TypeError:
+            data = fn(str(DIRS["presets"]))
+        if isinstance(data, dict):
+            return [{"id": str(v.get("id") or k), **v} for k, v in data.items() if isinstance(v, dict)]
+        if isinstance(data, list):
+            return [p for p in data if isinstance(p, dict)]
+        return []
+    out: list[dict[str, Any]] = []
+    if DIRS["presets"].exists():
+        for p in sorted(DIRS["presets"].glob("*.json")):
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if isinstance(data, dict):
+                out.append({"id": p.stem, **data})
+    return out
+
+
+def _apply_style_preset(params: dict[str, Any], log: Callable[[str], None]) -> dict[str, Any]:
+    """style_preset vira defaults; qualquer param explicito do usuario vence."""
+    raw = params.get("style_preset")
+    if not raw:
+        return params
+    preset: dict[str, Any] | None = None
+    label = ""
+    if isinstance(raw, dict):
+        preset, label = raw, str(raw.get("name") or raw.get("id") or "custom")
+    else:
+        label = str(raw)
+        for cand in _load_style_presets():
+            if label in (str(cand.get("id") or ""), str(cand.get("name") or "")):
+                preset = cand
+                break
+    if not preset:
+        log(f"Style preset '{label}' nao encontrado em presets/; seguindo sem ele.")
+        return params
+    merged = dict(params)
+
+    def _default(key: str, value: Any) -> None:
+        if value is not None and merged.get(key) is None:
+            merged[key] = value
+
+    # extras.load_style_presets ja entrega params mapeados p/ nomes do fork.
+    mapped = preset.get("params") if isinstance(preset.get("params"), dict) else None
+    if mapped:
+        for key, value in mapped.items():
+            if key in ("effects", "preset_key_turbo"):
+                continue
+            _default(key, value)
+        preset_effects = mapped.get("effects") if isinstance(mapped.get("effects"), dict) else {}
+        explicit_effects = merged.get("effects") if isinstance(merged.get("effects"), dict) else {}
+        merged["effects"] = {**preset_effects, **explicit_effects}
+        log(f"Style preset aplicado como defaults: {preset.get('name') or label} (params explicitos vencem)")
+        return merged
+
+    # effects do preset por baixo dos effects explicitos
+    preset_effects = preset.get("effects") if isinstance(preset.get("effects"), dict) else {}
+    explicit_effects = merged.get("effects") if isinstance(merged.get("effects"), dict) else {}
+    merged["effects"] = {**preset_effects, **explicit_effects}
+    if preset.get("shake") is not None:
+        merged["effects"].setdefault("shake", bool(preset["shake"]))
+    if preset.get("zoom") is not None:
+        merged["effects"].setdefault("zoom", bool(preset["zoom"]))
+    _default("fps", preset_effects.get("fps") or preset.get("fps"))
+    _default("min_cut_dur", preset.get("min_cut"))
+    if preset.get("cut_mode") == "beat":
+        _default("sync_mode", "hybrid")
+    resolution = str(preset.get("resolution") or "")
+    _default("preset_key", {"9:16": "9_16_final", "4:5": "4_5_final"}.get(resolution))
+    overlay = preset.get("overlay") if isinstance(preset.get("overlay"), dict) else {}
+    _default("track_title", overlay.get("title") or None)
+    _default("artist_name", overlay.get("artist") or None)
+    # chaves genericas do preset que ja sao params conhecidos
+    for key in ("framing_mode", "transition_mode", "subtitle_mode", "highlight_color",
+                "kinetic_colors", "kinetic_emoji", "max_words_chunk", "subtitle_color",
+                "vignette_strength", "anime_curve", "anime_directions", "anime_frequency"):
+        _default(key, preset.get(key))
+    style = preset.get("subtitle_style") if isinstance(preset.get("subtitle_style"), dict) else {}
+    if style:
+        _default("subtitle_font", style.get("font_name"))
+        _default("subtitle_color", style.get("color"))
+        _default("highlight_color", style.get("highlight_color"))
+        _default("kinetic_colors", style.get("kinetic_colors"))
+        _default("kinetic_emoji", style.get("kinetic_emoji"))
+        _default("max_words_chunk", style.get("max_words_per_chunk"))
+        if style.get("scale_y"):
+            _default("subtitle_scale_y", float(style["scale_y"]) / 100.0)
+        if style.get("kinetic"):
+            _default("subtitle_mode", "kinetic")
+        elif style.get("semantic_highlight"):
+            _default("subtitle_mode", "semantic")
+        position = str(style.get("position") or "")
+        if position == "middle":
+            _default("subtitle_alignment", 5)
+        elif position == "bottom":
+            _default("subtitle_alignment", 2)
+            _default("subtitle_pos_pct", 8.0)
+        elif position == "top":
+            _default("subtitle_alignment", 8)
+            _default("subtitle_pos_pct", 8.0)
+    log(f"Style preset aplicado como defaults: {preset.get('name') or label} (params explicitos vencem)")
+    return merged
+
+
+def _parse_lrc_or_txt(path: Path, duration: float) -> list[dict[str, Any]]:
+    """Legenda .lrc (timestamps) ou .txt (linhas espalhadas) -> cues."""
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    cues: list[dict[str, Any]] = []
+    if path.suffix.lower() == ".lrc":
+        stamp = re.compile(r"\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)")
+        for line in text.splitlines():
+            m = stamp.match(line.strip())
+            if m and m.group(3).strip():
+                cues.append({"start": int(m.group(1)) * 60 + float(m.group(2)), "text": m.group(3).strip()})
+        cues.sort(key=lambda c: c["start"])
+        for i, cue in enumerate(cues):
+            cue["end"] = cues[i + 1]["start"] if i + 1 < len(cues) else cue["start"] + 3.0
+    else:
+        fn = getattr(_extras, "parse_lyrics_input", None) if _extras is not None else None
+        lines = fn(text) if fn else [ln.strip() for ln in text.splitlines() if ln.strip()]
+        if lines and duration > 0:
+            step = duration / len(lines)
+            cues = [
+                {"start": round(i * step, 3), "end": round((i + 1) * step, 3), "text": str(ln)}
+                for i, ln in enumerate(lines)
+            ]
+    return [c for c in cues if c["end"] > c["start"]]
+
+
+def _yolo_person_center(video_path: Path, at_sec: float, log: Callable[[str], None]) -> float | None:
+    """Centro x (0..1) da pessoa via ultralytics+pesos locais; None = fallback.
+
+    Nunca baixa pesos nem quebra o render: sem ultralytics/cv2/pesos locais,
+    devolve None e quem chama loga o fallback cover_smart.
+    """
+    weights = next(
+        (p for p in (DIRS["assets"] / "yolov8n.pt", DIRS["base"] / "yolov8n.pt") if p.exists()), None
+    )
+    try:
+        import cv2  # type: ignore
+        from ultralytics import YOLO  # type: ignore
+    except Exception:  # noqa: BLE001
+        log("yolo_center: ultralytics/cv2 nao instalados; fallback cover_smart (sem deteccao de pessoa).")
+        return None
+    if weights is None:
+        log("yolo_center: pesos yolov8n.pt nao encontrados em assets/ (nada e baixado); fallback cover_smart.")
+        return None
+    try:
+        cap = cv2.VideoCapture(str(video_path))
+        cap.set(cv2.CAP_PROP_POS_MSEC, max(0.0, at_sec) * 1000.0)
+        ok, frame = cap.read()
+        cap.release()
+        if not ok or frame is None:
+            raise RuntimeError("frame nao lido")
+        result = YOLO(str(weights)).predict(frame, classes=[0], verbose=False)[0]
+        boxes = result.boxes.xyxy.tolist() if result.boxes is not None else []
+        if not boxes:
+            log("yolo_center: nenhuma pessoa detectada no frame amostrado; fallback cover_smart.")
+            return None
+        width = float(frame.shape[1]) or 1.0
+        biggest = max(boxes, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        center = ((biggest[0] + biggest[2]) / 2.0) / width
+        log(f"yolo_center: pessoa centrada em x={center:.2f} do frame ({video_path.name}).")
+        return max(0.0, min(1.0, center))
+    except Exception as exc:  # noqa: BLE001
+        log(f"yolo_center falhou ({exc}); fallback cover_smart.")
+        return None
 
 
 @dataclass
@@ -97,13 +291,20 @@ def run_render_pipeline(
         state.add_log("Iniciando pipeline com isolamento em E:\\BebezaoCUTS")
         notify()
 
+        params = _apply_style_preset(params, state.add_log)
+        effects: dict[str, Any] = dict(params.get("effects")) if isinstance(params.get("effects"), dict) else {}
+        # toggles soltos viram effects (sem sobrescrever effects explicito)
+        for toggle in ("shake", "zoom", "beat_boom", "flash_beat", "jump_cut", "kinetic_lyric"):
+            if params.get(toggle) is not None:
+                effects.setdefault(toggle, params[toggle])
+
         # Parametros basicos
         preset_key = params.get("preset_key", "4_5_turbo_360")
         preset = QUALITY_PRESETS.get(preset_key, QUALITY_PRESETS["4_5_turbo_360"])
 
         width = int(preset["width"])
         height = int(preset["height"])
-        fps = int(params.get("fps") or preset["fps"])
+        fps = clamp_fps(params.get("fps") or effects.get("fps") or preset["fps"], default=int(preset["fps"]))
         crf = int(preset["crf"])
         enc_preset = str(preset["preset"])
         audio_bitrate = str(preset["audio_bitrate"])
@@ -121,7 +322,7 @@ def run_render_pipeline(
         srt_rel = str(params.get("srt_file") or "").strip()
         srt_path = (DIRS["musicas"] / srt_rel).resolve() if srt_rel else None
         if srt_path and not srt_path.exists():
-            raise FileNotFoundError(f"Legenda .srt nao encontrada: {srt_path}")
+            raise FileNotFoundError(f"Legenda nao encontrada: {srt_path}")
 
         kick_rel = str(params.get("kick_file") or "").strip()
         kick_path = (DIRS["musicas"] / kick_rel).resolve() if kick_rel else None
@@ -156,7 +357,26 @@ def run_render_pipeline(
         state.progress = 8.0
         notify()
 
-        srt_cues = parse_srt(srt_path, audio_start=audio_start, target_duration=target_duration) if srt_path else []
+        if srt_path and srt_path.suffix.lower() in (".lrc", ".txt"):
+            srt_cues = [
+                c for c in _parse_lrc_or_txt(srt_path, audio_start + target_duration)
+                if c["end"] > audio_start and c["start"] < audio_start + target_duration
+            ]
+            for cue in srt_cues:  # tempos relativos ao trecho
+                cue["start"] = round(max(0.0, cue["start"] - audio_start), 3)
+                cue["end"] = round(min(target_duration, cue["end"] - audio_start), 3)
+            srt_cues = [c for c in srt_cues if c["end"] > c["start"]]
+        else:
+            srt_cues = parse_srt(srt_path, audio_start=audio_start, target_duration=target_duration) if srt_path else []
+        inline_subs = params.get("subtitles")
+        if isinstance(inline_subs, list) and inline_subs:
+            srt_cues = [
+                {"start": max(0.0, float(c.get("start", 0)) - audio_start),
+                 "end": max(0.0, float(c.get("end", 0)) - audio_start),
+                 "text": str(c.get("text", ""))}
+                for c in inline_subs if isinstance(c, dict) and str(c.get("text", "")).strip()
+            ]
+            srt_cues = [c for c in srt_cues if c["end"] > c["start"] and c["start"] < target_duration]
         state.add_log(f"Legendas carregadas no trecho: {len(srt_cues)} frases")
 
         sync_mode = str(params.get("sync_mode", "srt"))
@@ -175,6 +395,20 @@ def run_render_pipeline(
                 priority_mode=priority_mode,
             )
             state.add_log(f"Pulsos de kick detectados: {len(kick_times)}")
+
+        # Effects no beat (boom/flash/jump) precisam de beat_times mesmo com sync por SRT.
+        beat_effects = [k for k in ("beat_boom", "flash_beat", "jump_cut") if effects.get(k)]
+        if beat_effects and not kick_times:
+            kick_times = detect_kick_onsets(
+                audio_path=kick_path or audio_path,
+                audio_start=audio_start,
+                duration=target_duration,
+                is_kick_stem=kick_path is not None,
+                min_gap=float(params.get("min_cut_dur", 0.85)),
+                threads=threads,
+                priority_mode=priority_mode,
+            )
+            state.add_log(f"Beat times p/ effects ({', '.join(beat_effects)}): {len(kick_times)} pulsos")
 
         min_cut_dur = max(0.35, float(params.get("min_cut_dur", 0.85)))
         max_cut_dur = max(min_cut_dur + 0.4, float(params.get("max_cut_dur", 3.6)))
@@ -212,6 +446,36 @@ def run_render_pipeline(
         sample_cuts = ", ".join(f"{a['src_path'].stem}@{a['src_start']:.1f}s" for a in assignments[:6])
         state.add_log(f"Cortes aleatorios ({len(assignments)}x): {sample_cuts}{'...' if len(assignments) > 6 else ''}")
         framing_mode = str(params.get("framing_mode", "cover_smart"))
+
+        # Enquadramento manual (Bebezão): offsets -1..1 (ou %), zoom >=1, stretch.
+        def _frac(value: Any, default: float = 0.0) -> float:
+            try:
+                v = float(value)
+            except (TypeError, ValueError):
+                return default
+            return max(-1.0, min(1.0, v / 100.0 if abs(v) > 1.0 else v))
+
+        auto_framing = bool(params.get("auto_framing", True))
+        auto_stretch = bool(params.get("auto_stretch", True))
+        manual_x = _frac(params.get("manual_x"))
+        manual_y = _frac(params.get("manual_y"))
+        manual_zoom = max(1.0, min(4.0, float(params.get("manual_zoom") or 1.0)))
+        manual_stretch = max(0.5, min(2.0, float(params.get("manual_stretch") or 1.0)))
+        manual_requested = (not auto_framing) or manual_x or manual_y or manual_zoom > 1.0 or manual_stretch != 1.0
+        if not auto_stretch and framing_mode == "fit_soft_stretch":
+            framing_mode = "cover_smart"
+            state.add_log("auto_stretch desligado: fit_soft_stretch virou cover_smart (sem esticar).")
+        if bool(params.get("yolo_center")) and assignments:
+            center = _yolo_person_center(
+                assignments[0]["src_path"], float(assignments[0].get("src_start", 0.0)), state.add_log
+            )
+            if center is not None:
+                effects["yolo_center_x"] = round(center, 3)
+                if auto_framing and not manual_x:
+                    manual_x = _frac((center - 0.5) * 2.0)
+                    manual_requested = True
+            elif framing_mode not in ("anime_pan", "blur_pad"):
+                framing_mode = "cover_smart"
         anime_curve = str(params.get("anime_curve", "linear"))
         anime_directions = str(params.get("anime_directions", "all"))
         anime_overscan = float(params.get("anime_overscan", 1.18))
@@ -220,15 +484,19 @@ def run_render_pipeline(
         anime_travel = float(params.get("anime_travel_pct", 75.0)) / 100.0
 
         if framing_mode == "anime_pan":
+            anime_frequency = str(params.get("anime_frequency", "always"))
             assign_anime_directions(
                 assignments,
                 direction_pool=anime_directions,
+                frequency=anime_frequency,
                 seed=int(params.get("seed", 0) or 0),
             )
-            sample_dirs = ", ".join(a["motion"]["label"] for a in assignments[:6])
+            sample_dirs = ", ".join(
+                (a["motion"]["label"] if a.get("motion") else "Parado") for a in assignments[:6]
+            )
             spd_desc = f"vel {anime_speed_pct:.0f}%" if anime_speed_pct is not None else f"desloc {anime_travel * 100:.0f}%"
             state.add_log(
-                f"Modo Anime ({anime_curve}, {spd_desc}, folga {anime_overscan:.2f}x): {sample_dirs}{'...' if len(assignments) > 6 else ''}"
+                f"Modo Anime ({anime_curve}, {spd_desc}, freq {anime_frequency}, folga {anime_overscan:.2f}x): {sample_dirs}{'...' if len(assignments) > 6 else ''}"
             )
 
         state.progress = 28.0
@@ -240,6 +508,38 @@ def run_render_pipeline(
         micro_bounce_ms = int(params.get("micro_bounce_ms", 110))
         segment_paths: list[Path] = []
         segment_durations: list[float] = []
+
+        manual_kwargs: dict[str, Any] = {}
+        if manual_requested:
+            manual_kwargs, unsupported = _supported_kwargs(
+                build_segment_command,
+                {
+                    "manual_x": manual_x,
+                    "manual_y": manual_y,
+                    "manual_zoom": manual_zoom,
+                    "manual_stretch": manual_stretch,
+                    "auto_framing": auto_framing,
+                    "auto_stretch": auto_stretch,
+                },
+            )
+            unsupported_manual = [u for u in unsupported if u.startswith("manual_")]
+            if unsupported_manual:
+                effects.setdefault("manual_zoom", manual_zoom)
+                effects.setdefault("manual_stretch", manual_stretch)
+                state.add_log(
+                    "Framing manual parcial: builder nao aceita "
+                    f"{', '.join(unsupported_manual)}; offsets nao aplicados no crop."
+                )
+            elif manual_kwargs:
+                state.add_log(
+                    f"Framing manual aplicado no crop: x={manual_x:.2f} y={manual_y:.2f} "
+                    f"zoom={manual_zoom:.2f} stretch={manual_stretch:.2f}"
+                )
+            else:
+                state.add_log(
+                    f"Framing manual aplicado: x={manual_x:.2f} y={manual_y:.2f} "
+                    f"zoom={manual_zoom:.2f} stretch={manual_stretch:.2f}"
+                )
 
         total_segs = len(assignments)
         for idx, seg in enumerate(assignments):
@@ -271,6 +571,7 @@ def run_render_pipeline(
                 anime_overscan=anime_overscan,
                 anime_travel=anime_travel,
                 anime_speed_pct=anime_speed_pct,
+                **manual_kwargs,
             )
             res = run_command(cmd, priority_mode=priority_mode, check=False)
             if res.returncode != 0:
@@ -299,9 +600,22 @@ def run_render_pipeline(
         font_choice = str(params.get("subtitle_font", "Comic Sans MS")).strip() or "Comic Sans MS"
         if font_choice.lower().endswith((".ttf", ".otf")):
             font_path = (DIRS["assets"] / font_choice).resolve()
+            if not font_path.exists():
+                font_path = (DIRS["assets_fonts"] / Path(font_choice).name).resolve()
             resolved_font = read_font_family_name(font_path) if font_path.exists() else "Comic Sans MS"
         else:
-            resolved_font = font_choice
+            # Nome de familia (ex. VT323/Oswald dos style presets) -> arquivo em assets/fonts
+            match = next(
+                (
+                    p
+                    for p in sorted(DIRS["assets_fonts"].glob("*"))
+                    if p.suffix.lower() in (".ttf", ".otf")
+                    and p.stem.lower().replace("-", "").replace("_", "").replace(" ", "")
+                    == font_choice.lower().replace("-", "").replace("_", "").replace(" ", "")
+                ),
+                None,
+            ) if DIRS["assets_fonts"].exists() else None
+            resolved_font = read_font_family_name(match) if match else font_choice
 
         cta_mode = str(params.get("cta_mode", "off"))
         cover_rel = str(params.get("cover_file") or "").strip()
@@ -330,6 +644,32 @@ def run_render_pipeline(
                 outro_start = round(max(0.0, target_duration - cta_outro_dur), 3)
 
         ass_path = job_temp_dir / "subs.ass"
+        subtitle_mode = str(
+            params.get("subtitle_mode") or ("kinetic" if effects.get("kinetic_lyric") else "normal")
+        )
+        subtitle_kwargs, sub_unsupported = _supported_kwargs(
+            generate_ass_file,
+            {
+                "subtitle_mode": subtitle_mode,
+                "highlight_color": params.get("highlight_color") or "#FFD200",
+                "kinetic_colors": bool(
+                    params.get("kinetic_colors", effects.get("kinetic_colors", False))
+                ),
+                "kinetic_emoji": bool(params.get("kinetic_emoji", effects.get("kinetic_emoji", False))),
+                "max_words_chunk": int(
+                    params.get("max_words_chunk") or params.get("max_words_per_chunk") or 4
+                ),
+                "subtitle_color": params.get("subtitle_color") or "#FFFFFF",
+                "outline_color": params.get("outline_color"),
+            },
+        )
+        if sub_unsupported and (
+            subtitle_mode != "normal" or params.get("subtitle_color") or params.get("highlight_color")
+        ):
+            state.add_log(
+                "Legenda: subtitle_ass atual nao aceita "
+                f"{', '.join(sub_unsupported)}; modo '{subtitle_mode}'/cores pedidos nao aplicados ainda."
+            )
         generate_ass_file(
             out_path=ass_path,
             cues=srt_cues,
@@ -352,6 +692,7 @@ def run_render_pipeline(
             cta_outro_dur=cta_outro_dur,
             outro_start=outro_start,
             has_cover=cover_path is not None,
+            **subtitle_kwargs,
         )
 
         proj_name = _sanitize_slug(str(params.get("project_name") or audio_path.stem))
@@ -359,6 +700,20 @@ def run_render_pipeline(
         out_filename = f"{proj_name}_{preset_key}_{ts_label}.mp4"
         out_path = DIRS["renders"] / out_filename
 
+        final_kwargs, final_unsupported = _supported_kwargs(
+            build_final_compose_command,
+            {"effects": effects, "beat_times": list(kick_times)},
+        )
+        if final_unsupported and (effects or kick_times):
+            state.add_log(
+                "Effects: ffmpeg_builder final atual nao aceita "
+                f"{', '.join(final_unsupported)}; effects pedidos ({', '.join(sorted(effects)) or 'nenhum'}) "
+                "nao aplicados nesta composicao."
+            )
+        elif effects:
+            state.add_log(
+                f"Effects na composicao final: {', '.join(sorted(effects))} | beat_times={len(kick_times)}"
+            )
         final_cmd = build_final_compose_command(
             ffmpeg_bin=ffmpeg_bin,
             concat_file=concat_file,
@@ -383,6 +738,7 @@ def run_render_pipeline(
             cover_path=cover_path,
             cta_outro_dur=cta_outro_dur,
             outro_start=outro_start,
+            **final_kwargs,
         )
 
         state.add_log(f"Renderizando saida final: {out_filename}")

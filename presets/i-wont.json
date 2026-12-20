@@ -1,0 +1,51 @@
+{
+  "name": "I won't — lyric kinetic pixel + beat",
+  "description": "Lyric kinetic pixel (VT323) palavra por palavra, fundo serrilhado cortando no beat, boom no grave, 60 fps. Branco por padrão; cores e emojis opcionais.",
+  "beat_sensitivity": 0.65,
+  "cut_mode": "beat",
+  "min_cut": 0.28,
+  "resolution": "9:16",
+  "shake": true,
+  "zoom": true,
+  "squash": "none",
+  "squash_intensity": 0.25,
+  "overlay": {
+    "artist": "",
+    "end": null,
+    "start": null,
+    "title": ""
+  },
+  "subtitle_style": {
+    "font_name": "VT323",
+    "font_size": 220,
+    "color": "#FFFFFF",
+    "outline_color": "#140B24",
+    "shadow_color": "#000000",
+    "outline": 9,
+    "shadow": 4,
+    "position": "middle",
+    "margin_v": 0,
+    "alignment": "center",
+    "max_chars_per_line": 18,
+    "scale_x": 100,
+    "scale_y": 100,
+    "kinetic": true,
+    "kinetic_colors": false,
+    "kinetic_emoji": true
+  },
+  "effects": {
+    "kinetic_lyric": true,
+    "fps": 60,
+    "pixelate": 4,
+    "beat_boom": true,
+    "boom_intensity": 0.06,
+    "flash_beat": true,
+    "flash_intensity": 0.18,
+    "jump_cut": true,
+    "jump_factor": 2.0,
+    "sharpness": 0.6,
+    "noise": 5,
+    "kinetic_colors": false,
+    "kinetic_emoji": true
+  }
+}

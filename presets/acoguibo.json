@@ -1,0 +1,33 @@
+{
+  "name": "Açoguibo — letra gigante centralizada",
+  "description": "Letra gigante centralizada e esticada, estilo TikTok do Açoguibo.",
+  "beat_sensitivity": 0.5,
+  "cut_mode": "beat",
+  "min_cut": 0.5,
+  "overlay": {
+    "artist": "",
+    "end": null,
+    "start": null,
+    "title": ""
+  },
+  "resolution": "9:16",
+  "shake": false,
+  "squash": "none",
+  "squash_intensity": 0.25,
+  "subtitle_style": {
+    "alignment": "center",
+    "color": "#FFFFFF",
+    "font_name": "Oswald",
+    "font_size": 120,
+    "margin_v": 60,
+    "max_chars_per_line": 24,
+    "outline": 5,
+    "outline_color": "#000000",
+    "position": "middle",
+    "scale_x": 90,
+    "scale_y": 135,
+    "shadow": 2,
+    "shadow_color": "#000000"
+  },
+  "zoom": true
+}

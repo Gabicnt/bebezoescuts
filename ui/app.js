@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 let currentJobId = null;
 let evtSource = null;
 let presetsMeta = {};
+let userPresets = {};
 let selectedAlignment = 5;
 let animeRafId = null;
 let animePreviewDirIdx = 0;
@@ -102,11 +103,13 @@ async function loadLibrary() {
   }
 
   presetsMeta = data.presets || {};
+  userPresets = data.user_presets || {};
   const presetItems = Object.entries(presetsMeta).map(([value, cfg]) => ({
     value,
     label: cfg.label,
   }));
   setSelectOptions($("presetKey"), presetItems);
+  setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
   updateGreenPreview();
 
   setSelectOptions($("audioFile"), data.audios, data.audios.length ? null : "(nenhum audio em musicas\\)");
@@ -440,6 +443,10 @@ function updateJobUI(state) {
 
   const running = state.status === "queued" || state.status === "running";
   $("btnRender").disabled = running;
+  $("btnRender").textContent = running
+    ? `Renderizando… ${state.progress ?? 0}%` : "Renderizar Video";
+  $("btnRender").style.setProperty("--render-pct", `${state.progress ?? 0}%`);
+  $("btnRender").classList.toggle("rendering", running);
   $("btnCancel").disabled = !running;
 
   if (state.status === "done" && state.output_url) {
@@ -491,13 +498,141 @@ document.addEventListener("DOMContentLoaded", () => {
 
   $("btnRefresh").onclick = loadLibrary;
   $("btnOpenRenders").onclick = () => fetch("/api/open-renders", { method: "POST" });
-  $("btnClearCache").onclick = async () => {
-    await fetch("/api/clear-cache", { method: "POST" });
-    $("logBox").textContent += "\n[OK] Cache e temp limpos em E:\\BebezaoCUTS.";
-  };
+  (() => { const b = $("btnClearCache"); let t = null; const label = b.textContent;
+    const cancel = () => { clearTimeout(t); t = null; b.classList.remove("holding"); b.textContent = label; };
+    b.addEventListener("pointerdown", () => { b.classList.add("holding"); b.textContent = "Segure pra limpar…";
+      t = setTimeout(async () => { cancel();
+        await fetch("/api/clear-cache", { method: "POST" });
+        $("logBox").textContent += "\n[OK] Cache e temp limpos em E:\\BebezaoCUTS.";
+        if (typeof schedulePlan === "function") schedulePlan(); }, 800); });
+    ["pointerup", "pointerleave", "pointercancel"].forEach((e) => b.addEventListener(e, cancel));
+  })();
   $("btnProfileP2").onclick = () => applyProfile("p2");
   $("btnProfileP1").onclick = () => applyProfile("p1");
+function collectFormSettings() {
+  return {
+    preset_key: $("presetKey").value,
+    fps: Number($("fpsSelect").value),
+    framing_mode: $("framingMode").value,
+    anime_directions: $("animeDirections").value,
+    anime_frequency: $("animeFrequency").value,
+    anime_curve: $("animeCurve").value,
+    anime_overscan: Number($("animeOverscan").value),
+    anime_speed_pct: Number($("animeSpeedPct").value),
+    threads: Number($("threadsInput").value),
+    priority_mode: $("priorityMode").value,
+    seed: Number($("seedInput").value),
+    sync_mode: $("syncMode").value,
+    min_cut_dur: Number($("minCutDur").value),
+    max_cut_dur: Number($("maxCutDur").value),
+    transition_mode: $("transitionMode").value,
+    micro_bounce_ms: Number($("microBounceMs").value),
+    vignette_strength: Number($("vignetteStrength").value),
+    anti_dirty_cut: $("antiDirtyCut").checked,
+    margin_after_cut: Number($("marginAfterCut").value),
+    margin_before_cut: Number($("marginBeforeCut").value),
+    subtitle_font: $("subtitleFont").value,
+    subtitle_lowercase: $("subtitleLowercase").checked,
+    subtitle_size_pct: Number($("subtitleSizePct").value),
+    subtitle_scale_y: Number($("subtitleScaleY").value),
+    subtitle_pos_pct: Number($("subtitlePosPct").value),
+    subtitle_alignment: selectedAlignment,
+    subtitle_bounce_ms: Number($("subtitleBounceMs").value),
+    subtitle_fade_out_ms: Number($("subtitleFadeOutMs").value),
+    cta_mode: $("ctaMode").value,
+    cta_outro_trigger: $("ctaOutroTrigger").value,
+    cta_outro_dur: Number($("ctaOutroDur").value),
+    cta_text: $("ctaText").value,
+    ...collectNewParams(),
+  };
+}
+
+function applyUserPreset(name) {
+  const s = userPresets[name];
+  if (!s) return;
+  if (s.preset_key) $("presetKey").value = s.preset_key;
+  if (s.fps) $("fpsSelect").value = String(s.fps);
+  if (s.framing_mode) $("framingMode").value = s.framing_mode;
+  if (s.anime_directions) $("animeDirections").value = s.anime_directions;
+  if (s.anime_frequency) $("animeFrequency").value = s.anime_frequency;
+  if (s.anime_curve) $("animeCurve").value = s.anime_curve;
+  if (s.anime_overscan != null) $("animeOverscan").value = s.anime_overscan;
+  if (s.anime_speed_pct != null) {
+    $("animeSpeedPct").value = s.anime_speed_pct;
+    updateAnimeSpeedUI();
+  }
+  if (s.threads != null) $("threadsInput").value = s.threads;
+  if (s.priority_mode) $("priorityMode").value = s.priority_mode;
+  if (s.seed != null) $("seedInput").value = s.seed;
+  if (s.sync_mode) $("syncMode").value = s.sync_mode;
+  if (s.min_cut_dur != null) $("minCutDur").value = s.min_cut_dur;
+  if (s.max_cut_dur != null) $("maxCutDur").value = s.max_cut_dur;
+  if (s.transition_mode) $("transitionMode").value = s.transition_mode;
+  if (s.micro_bounce_ms != null) $("microBounceMs").value = s.micro_bounce_ms;
+  if (s.vignette_strength != null) {
+    $("vignetteStrength").value = s.vignette_strength;
+    $("vigVal").textContent = Number(s.vignette_strength).toFixed(2);
+  }
+  if (s.anti_dirty_cut != null) $("antiDirtyCut").checked = Boolean(s.anti_dirty_cut);
+  if (s.margin_after_cut != null) $("marginAfterCut").value = s.margin_after_cut;
+  if (s.margin_before_cut != null) $("marginBeforeCut").value = s.margin_before_cut;
+  if (s.subtitle_font) $("subtitleFont").value = s.subtitle_font;
+  if (s.subtitle_lowercase != null) $("subtitleLowercase").checked = Boolean(s.subtitle_lowercase);
+  if (s.subtitle_size_pct != null) $("subtitleSizePct").value = s.subtitle_size_pct;
+  if (s.subtitle_scale_y != null) {
+    $("subtitleScaleY").value = s.subtitle_scale_y;
+    $("scaleYVal").textContent = Number(s.subtitle_scale_y).toFixed(2);
+  }
+  if (s.subtitle_pos_pct != null) $("subtitlePosPct").value = s.subtitle_pos_pct;
+  if (s.subtitle_alignment != null) setSubtitleAlignment(s.subtitle_alignment);
+  if (s.subtitle_bounce_ms != null) $("subtitleBounceMs").value = s.subtitle_bounce_ms;
+  if (s.subtitle_fade_out_ms != null) $("subtitleFadeOutMs").value = s.subtitle_fade_out_ms;
+  if (s.cta_mode) $("ctaMode").value = s.cta_mode;
+  if (s.cta_outro_trigger) $("ctaOutroTrigger").value = s.cta_outro_trigger;
+  if (s.cta_outro_dur != null) $("ctaOutroDur").value = s.cta_outro_dur;
+  if (s.cta_text != null) $("ctaText").value = s.cta_text;
+  toggleAnimePanel();
+  updateGreenPreview();
+  applyNewParams(s);
+}
+
   $("btnProfileAnime").onclick = () => applyProfile("anime");
+  $("userPresetSelect").addEventListener("change", (e) => {
+    if (e.target.value) applyUserPreset(e.target.value);
+  });
+  $("btnSavePreset").onclick = async () => {
+    const suggested = $("projectName").value.trim() || "meu_preset";
+    const name = window.prompt("Nome do preset:", suggested);
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    const res = await fetch("/api/user-presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: clean, settings: collectFormSettings() }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      userPresets = data.user_presets || {};
+      setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
+      $("userPresetSelect").value = clean;
+      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo em E:\\BebezaoCUTS\\presets.json.`;
+    }
+  };
+  $("btnDeletePreset").onclick = async () => {
+    const name = $("userPresetSelect").value;
+    if (!name) return;
+    const res = await fetch("/api/user-presets/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      userPresets = data.user_presets || {};
+      setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
+      $("logBox").textContent += `\n[OK] Preset "${name}" removido.`;
+    }
+  };
   $("framingMode").addEventListener("change", toggleAnimePanel);
   $("animeSpeedPct").addEventListener("input", updateAnimeSpeedUI);
   document.querySelectorAll(".btn-speed-chip").forEach((btn) => {
@@ -537,6 +672,7 @@ document.addEventListener("DOMContentLoaded", () => {
       fps: Number($("fpsSelect").value),
       framing_mode: $("framingMode").value,
       anime_directions: $("animeDirections").value,
+      anime_frequency: $("animeFrequency").value,
       anime_curve: $("animeCurve").value,
       anime_overscan: Number($("animeOverscan").value),
       anime_speed_pct: Number($("animeSpeedPct").value),
@@ -567,6 +703,7 @@ document.addEventListener("DOMContentLoaded", () => {
       artist_name: $("artistName").value,
       cta_text: $("ctaText").value,
       cta_outro_dur: Number($("ctaOutroDur").value),
+      ...collectNewParams(),
     };
 
     $("btnRender").disabled = true;
@@ -595,11 +732,13 @@ function saveUi(patch){const n={...uiPrefs(),...patch};localStorage.setItem(UI_K
 function applyUi(p=uiPrefs()){
   const q=new URLSearchParams(location.search);
   document.documentElement.dataset.theme=q.get("theme")||p.theme||"ios-modern";
+  document.documentElement.dataset.appearance=q.get("appearance")||p.appearance||"auto";
   document.documentElement.dataset.anim=p.anim===false?"off":"on";
   document.documentElement.dataset.density=p.compact?"compact":"normal";
   if(p.accent)document.documentElement.style.setProperty("--user-accent",p.accent);
   else document.documentElement.style.removeProperty("--user-accent");
   document.querySelectorAll("[data-theme-choice]").forEach(b=>b.classList.toggle("selected",b.dataset.themeChoice===document.documentElement.dataset.theme));
+  document.querySelectorAll("[data-appearance-choice]").forEach(b=>b.classList.toggle("selected",b.dataset.appearanceChoice===document.documentElement.dataset.appearance));
   document.querySelectorAll("[data-accent]").forEach(b=>b.classList.toggle("selected",(b.dataset.accent||"")===(p.accent||"")));
   $("cfgAnim").checked=p.anim!==false; $("cfgCompact").checked=!!p.compact;
   if(p.accent)$("accentCustom").value=p.accent;
@@ -687,3 +826,465 @@ addEventListener("keydown",e=>{if(e.key==="Escape")closeIosSheet()});
   const end=()=>{if(startY==null)return;sheet.style.transition="";sheet.style.transform="";if(dy>70)closeIosSheet();startY=null;dy=0};
   grab.addEventListener("pointerup",end);grab.addEventListener("pointercancel",end);
 })();
+
+/* ===== Port Bebezão (nosso) -> fork Açoguibo: preset de estilo, Letra,
+   YouTube, legenda/efeitos/enquadramento, preview vivo, tab bar.
+   Só UI: motor/IDs/payload atuais preservados; params novos somados. */
+let stylePresets = {};
+let currentStylePreset = "";
+let applyingStylePreset = false;
+let subsRows = [];
+let savedSrtFile = "";
+let livePreviewLine = "sua legenda aqui";
+const KINETIC_PALETTE = ["#ffd60a", "#64d2ff", "#ff6482", "#30d158", "#bf5af2", "#ff9f0a"];
+const EMOJI_MAP = { noite: " 🌙", lua: " 🌙", estrada: " 🛣️", rua: " 🛣️",
+  "coração": " ❤️", amor: " ❤️", fogo: " 🔥", correndo: " 🏃", chuva: " 🌧️",
+  estrela: " ⭐", sonho: " 💭", "você": " 💜" };
+function emojiFor(text) {
+  const w = String(text).toLowerCase().replace(/[^\p{L}\s]/gu, "").split(/\s+/);
+  for (const t of w) if (EMOJI_MAP[t]) return EMOJI_MAP[t];
+  return "";
+}
+const num = (id, d = 0) => { const v = Number($(id)?.value); return Number.isFinite(v) ? v : d; };
+
+function collectNewParams() {
+  const p = {
+    style_preset: currentStylePreset || null,
+    subtitle_mode: $("subtitleMode")?.value || "normal",
+    subtitle_color: $("subtitleColor")?.value || "#ffffff",
+    highlight_color: $("highlightColor")?.value || "#ffd60a",
+    kinetic_colors: !!$("kineticColors")?.checked,
+    kinetic_emoji: !!$("kineticEmoji")?.checked,
+    max_words_chunk: num("maxWordsChunk", 4),
+    effects: {
+      pixelate: num("fxPixelate", 1), sharpness: num("fxSharpness"),
+      grain: num("fxGrain"), flash: num("fxFlash"), jump: num("fxJump"),
+      boom: num("fxBoom"), squash: num("fxSquash"),
+      shake: !!$("fxShake")?.checked, zoom: !!$("fxZoom")?.checked,
+    },
+    manual_x: num("manualX", 0.5), manual_y: num("manualY", 0.5),
+    manual_zoom: num("manualZoom", 1), manual_stretch: num("manualStretch", 1),
+    framing_manual: {
+      frame: !!$("manualFrameToggle")?.checked, zoom: !!$("manualZoomToggle")?.checked,
+      stretch: !!$("manualStretchToggle")?.checked, subtitle: !!$("manualSubToggle")?.checked,
+    },
+    yolo_center: !!$("yoloCenter")?.checked,
+  };
+  const subs = readSubsTable();
+  if (subs.length) p.subtitles = subs;
+  if (savedSrtFile) p.saved_srt_file = savedSrtFile;
+  return p;
+}
+
+/* Aplica params (preset de estilo ou user preset) nos campos existentes
+   e nos novos. Aceita nomes do payload atual e os novos do backend. */
+function applyNewParams(s) {
+  if (!s || typeof s !== "object") return;
+  const set = (id, v) => { if (v != null && $(id)) $(id).value = v; };
+  const chk = (id, v) => { if (v != null && $(id)) $(id).checked = !!v; };
+  set("presetKey", s.preset_key); set("fpsSelect", s.fps != null ? String(s.fps) : null);
+  set("framingMode", s.framing_mode); set("animeDirections", s.anime_directions);
+  set("animeFrequency", s.anime_frequency); set("animeCurve", s.anime_curve);
+  set("animeOverscan", s.anime_overscan);
+  if (s.anime_speed_pct != null) { set("animeSpeedPct", s.anime_speed_pct); updateAnimeSpeedUI(); }
+  set("syncMode", s.sync_mode); set("minCutDur", s.min_cut_dur); set("maxCutDur", s.max_cut_dur);
+  set("transitionMode", s.transition_mode); set("microBounceMs", s.micro_bounce_ms);
+  if (s.vignette_strength != null) { set("vignetteStrength", s.vignette_strength); $("vigVal").textContent = Number(s.vignette_strength).toFixed(2); }
+  chk("antiDirtyCut", s.anti_dirty_cut);
+  set("subtitleFont", s.subtitle_font); chk("subtitleLowercase", s.subtitle_lowercase);
+  set("subtitleSizePct", s.subtitle_size_pct);
+  if (s.subtitle_scale_y != null) { set("subtitleScaleY", s.subtitle_scale_y); $("scaleYVal").textContent = Number(s.subtitle_scale_y).toFixed(2); }
+  set("subtitlePosPct", s.subtitle_pos_pct);
+  if (s.subtitle_alignment != null) setSubtitleAlignment(s.subtitle_alignment);
+  set("subtitleBounceMs", s.subtitle_bounce_ms); set("subtitleFadeOutMs", s.subtitle_fade_out_ms);
+  set("ctaMode", s.cta_mode); set("ctaOutroTrigger", s.cta_outro_trigger);
+  set("ctaOutroDur", s.cta_outro_dur); set("ctaText", s.cta_text);
+  set("subtitleMode", s.subtitle_mode ?? (s.kinetic ? "kinetic" : null));
+  set("subtitleColor", s.subtitle_color); set("highlightColor", s.highlight_color);
+  chk("kineticColors", s.kinetic_colors); chk("kineticEmoji", s.kinetic_emoji);
+  set("maxWordsChunk", s.max_words_chunk);
+  const fx = s.effects || {};
+  set("fxPixelate", fx.pixelate); set("fxSharpness", fx.sharpness);
+  set("fxGrain", fx.grain ?? fx.noise); set("fxFlash", fx.flash ?? (fx.flash_beat ? 50 : null));
+  set("fxJump", fx.jump ?? (fx.jump_cut ? 50 : null)); set("fxBoom", fx.boom ?? (fx.beat_boom ? 50 : null));
+  set("fxSquash", fx.squash); chk("fxShake", fx.shake); chk("fxZoom", fx.zoom);
+  set("manualX", s.manual_x); set("manualY", s.manual_y);
+  set("manualZoom", s.manual_zoom); set("manualStretch", s.manual_stretch);
+  chk("yoloCenter", s.yolo_center);
+  const fm = s.framing_manual || {};
+  chk("manualFrameToggle", fm.frame ?? (s.manual_x != null || s.manual_y != null ? true : null));
+  chk("manualZoomToggle", fm.zoom ?? (s.manual_zoom != null ? true : null));
+  chk("manualStretchToggle", fm.stretch ?? (s.manual_stretch != null ? true : null));
+  chk("manualSubToggle", fm.subtitle);
+  syncManualToggles(); syncRangeVals(); toggleAnimePanel(); updateGreenPreview(); updateLivePreview();
+  if (typeof syncIosSelects === "function") syncIosSelects();
+}
+
+function syncRangeVals() {
+  document.querySelectorAll("[data-val-for]").forEach((el) => {
+    const inp = $(el.dataset.valFor); if (!inp) return;
+    const v = Number(inp.value);
+    el.textContent = inp.step && inp.step.includes(".") ? v.toFixed(2) : String(v);
+  });
+}
+function syncManualToggles() {
+  const map = { manualFrameToggle: ["manualX", "manualY"], manualZoomToggle: ["manualZoom"], manualStretchToggle: ["manualStretch"] };
+  for (const [t, ids] of Object.entries(map)) ids.forEach((id) => { if ($(id)) $(id).disabled = !$(t)?.checked; });
+}
+
+/* --- Preset de estilo: descrição + custo, lembrar último --- */
+async function loadStylePresets() {
+  const desc = $("stylePresetDesc"), sel = $("stylePresetSelect");
+  try {
+    const r = await fetch("/api/style-presets");
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    stylePresets = data.presets || data || {};
+    if (Array.isArray(stylePresets)) stylePresets = Object.fromEntries(stylePresets.map((p) => [p.slug || p.id, p]));
+    for (const [slug, p] of Object.entries(stylePresets)) {
+      const o = document.createElement("option");
+      o.value = slug; o.textContent = p.name || slug; sel.appendChild(o);
+    }
+    desc.classList.remove("skeleton");
+    const last = localStorage.getItem("bebezao-last-style-preset");
+    if (last && stylePresets[last]) { sel.value = last; applyStylePreset(last); }
+    else desc.textContent = "Escolha um preset ou ajuste na mão (Personalizado).";
+  } catch (e) {
+    desc.classList.remove("skeleton");
+    desc.textContent = "Presets de estilo indisponíveis (backend sem /api/style-presets ainda). Ajuste na mão.";
+  }
+  if (typeof syncIosSelects === "function") syncIosSelects();
+}
+function applyStylePreset(slug) {
+  const p = stylePresets[slug]; if (!p) return;
+  applyingStylePreset = true;
+  currentStylePreset = slug;
+  $("stylePresetDesc").textContent = p.description || "";
+  const cost = $("stylePresetCost");
+  if (p.cost != null && p.cost !== "") { cost.hidden = false; cost.textContent = `Custo: ${p.cost}`; }
+  else cost.hidden = true;
+  applyNewParams(p.params || p);
+  try { localStorage.setItem("bebezao-last-style-preset", slug); } catch (e) {}
+  applyingStylePreset = false;
+  schedulePlan();
+}
+
+/* --- Preview vivo no monitor (aprox., sem renderizar) --- */
+function previewSubtitleHtml() {
+  let text = livePreviewLine || "sua legenda aqui";
+  if ($("subtitleLowercase")?.checked) text = text.toLowerCase();
+  const mode = $("subtitleMode")?.value || "normal";
+  const words = text.split(/\s+/).filter(Boolean);
+  const maxW = Math.max(1, num("maxWordsChunk", 4));
+  const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const hl = $("highlightColor")?.value || "#ffd60a";
+  let shown = words, html;
+  if (mode === "kinetic") {
+    shown = words.slice(0, Math.max(1, Math.min(maxW, words.length)));
+    html = shown.map((w, i) => {
+      const col = $("kineticColors")?.checked ? KINETIC_PALETTE[i % KINETIC_PALETTE.length]
+        : (i === shown.length - 1 ? hl : "");
+      return col ? `<span style="color:${col}">${esc(w)}</span>` : esc(w);
+    }).join(" ");
+    if ($("kineticEmoji")?.checked) html += esc(emojiFor(text));
+  } else if (mode === "semantic") {
+    shown = words.slice(0, maxW);
+    html = shown.map((w, i) => i === shown.length - 1 ? `<span style="color:${hl}">${esc(w)}</span>` : esc(w)).join(" ");
+  } else if (mode === "progressive") {
+    shown = words.slice(0, Math.min(words.length, maxW + 2));
+    html = esc(shown.join(" "));
+  } else html = esc(text);
+  return html;
+}
+function updateLivePreview() {
+  const box = $("livePreview"); if (!box) return;
+  const presetCfg = presetsMeta[$("presetKey")?.value];
+  box.style.aspectRatio = presetCfg?.aspect === "4:5" ? "4 / 5" : "9 / 16";
+  const bg = $("livePreviewBg"), txt = $("livePreviewText");
+  const mx = $("manualFrameToggle")?.checked ? num("manualX", .5) : .5;
+  const my = $("manualFrameToggle")?.checked ? num("manualY", .5) : .5;
+  const zoom = ($("manualZoomToggle")?.checked ? num("manualZoom", 1) : 1) * ($("fxZoom")?.checked ? 1.12 : 1);
+  const stretch = $("manualStretchToggle")?.checked ? num("manualStretch", 1) : 1;
+  const squash = num("fxSquash") / 100;
+  bg.style.transform = `translate(${(0.5 - mx) * 18}%, ${(0.5 - my) * 18}%) scale(${zoom * (1 + squash * .12)}, ${zoom * stretch * (1 - squash * .12)})`;
+  const pix = num("fxPixelate", 1);
+  bg.style.filter = `contrast(${1 + num("fxSharpness") / 160}) saturate(1.15)${pix > 1 ? ` blur(${Math.min(2.4, pix * .32)}px)` : ""}`;
+  bg.classList.toggle("fx-shake", !!$("fxShake")?.checked);
+  bg.classList.toggle("fx-boom", num("fxBoom") > 0);
+  bg.classList.toggle("fx-jump", num("fxJump") > 0);
+  $("livePreviewGrain").style.opacity = String(num("fxGrain") / 130);
+  $("livePreviewFlash").style.opacity = String(num("fxFlash") / 320);
+  txt.innerHTML = previewSubtitleHtml();
+  txt.style.color = $("subtitleColor")?.value || "#fff";
+  const pos = ALIGN_POS_MAP[selectedAlignment] || ALIGN_POS_MAP[5];
+  const posPct = Math.max(5, Math.min(45, num("subtitlePosPct", 14)));
+  txt.style.left = `${pos.xPct}%`;
+  txt.style.top = `${pos.yMode === "top" ? posPct : pos.yMode === "bot" ? 100 - posPct : 50}%`;
+  txt.style.textAlign = pos.text;
+  txt.style.transform = `translate(${pos.tx}%, ${pos.ty}%) scaleY(${num("subtitleScaleY", 1.1)})`;
+  txt.style.fontSize = `${Math.max(13, num("subtitleSizePct", 5.8) * 3.4)}px`;
+  const fontChoice = $("subtitleFont")?.value || "sans-serif";
+  txt.style.fontFamily = /\.(ttf|otf)$/i.test(fontChoice) ? '"Comic Sans MS", sans-serif' : `"${fontChoice}", sans-serif`;
+  const fxOn = [];
+  if (pix > 1) fxOn.push(`pixelate ${pix}x`);
+  if (num("fxSharpness")) fxOn.push("nitidez");
+  if (num("fxGrain")) fxOn.push("grão");
+  if (num("fxFlash")) fxOn.push("flash");
+  if (num("fxJump")) fxOn.push("salto");
+  if (num("fxBoom")) fxOn.push("boom");
+  if (num("fxSquash")) fxOn.push("squash");
+  if ($("fxShake")?.checked) fxOn.push("shake");
+  if ($("fxZoom")?.checked) fxOn.push("zoom");
+  if ($("yoloCenter")?.checked) fxOn.push("YOLO centro");
+  const presetName = currentStylePreset ? (stylePresets[currentStylePreset]?.name || currentStylePreset) : "Personalizado";
+  $("livePreviewCap").textContent = `Preset: ${presetName} · legenda ${$("subtitleMode")?.value || "normal"}` +
+    (fxOn.length ? ` · efeitos: ${fxOn.join(", ")}` : "") + " · aproximação, sem renderizar.";
+  const sample = $("subPreviewSample");
+  if (sample) { sample.innerHTML = previewSubtitleHtml(); sample.style.color = $("subtitleColor")?.value || "#fff"; }
+}
+
+/* --- Plano de render/cache (backend decide o custo) --- */
+let planTimer = null;
+function schedulePlan() { clearTimeout(planTimer); planTimer = setTimeout(refreshPlan, 600); }
+async function refreshPlan() {
+  try {
+    const body = { audio_file: $("audioFile")?.value, srt_file: $("srtFile")?.value,
+      preset_key: $("presetKey")?.value, fps: num("fpsSelect", 30), ...collectNewParams() };
+    const r = await fetch("/api/render/plan", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (!r.ok) return;
+    const data = await r.json();
+    const badge = $("planBadge");
+    badge.textContent = { cached: "pronto no cache", compose: "só legenda/card",
+      full: "render completo", unavailable: "sem renderizar" }[data.plan] || data.plan || "preview";
+    $("planMsg").textContent = data.message || data.cost || "";
+  } catch (e) { /* backend ainda sem plano: preview segue */ }
+}
+
+/* --- Letra: parse txt/srt/lrc, tabela editável, sync/save/export --- */
+function parseSrtTime(t) {
+  const m = String(t).trim().match(/(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/);
+  return m ? (+(m[1] || 0)) * 3600 + (+m[2]) * 60 + (+m[3]) + (+m[4].padEnd(3, "0")) / 1000 : 0;
+}
+function parseLyricsFile(name, text) {
+  if (/\.srt$/i.test(name) || text.includes("-->")) {
+    return text.replace(/\r/g, "").split(/\n\s*\n/).map((block) => {
+      const lines = block.split("\n").filter(Boolean);
+      const tl = lines.find((l) => l.includes("-->")); if (!tl) return null;
+      const [a, b] = tl.split("-->");
+      return { start: parseSrtTime(a), end: parseSrtTime(b),
+        text: lines.filter((l) => l !== tl && !/^\d+$/.test(l.trim())).join(" ") };
+    }).filter((r) => r && r.text);
+  }
+  if (/\.lrc$/i.test(name) || /\[\d{1,2}:\d{2}/.test(text)) {
+    const rows = [];
+    for (const line of text.split(/\r?\n/)) {
+      const m = line.match(/\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\](.*)/);
+      if (m && m[4].trim()) rows.push({ start: (+m[1]) * 60 + (+m[2]) + (+(m[3] || 0).padEnd(3, "0")) / 1000, end: 0, text: m[4].trim() });
+    }
+    rows.forEach((r, i) => { r.end = rows[i + 1] ? rows[i + 1].start : r.start + 3; });
+    return rows;
+  }
+  return text.split(/\r?\n/).map((t) => t.trim()).filter(Boolean)
+    .map((t, i) => ({ start: i * 3, end: i * 3 + 3, text: t }));
+}
+function renderSubsTable() {
+  const tb = $("subsTableBody"); tb.innerHTML = "";
+  subsRows.forEach((r, i) => {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td><input type="number" step="0.01" min="0" value="${(+r.start || 0).toFixed(2)}" aria-label="Início"></td>
+      <td><input type="number" step="0.01" min="0" value="${(+r.end || 0).toFixed(2)}" aria-label="Fim"></td>
+      <td><input type="text" aria-label="Texto"></td>
+      <td><button type="button" class="btn btn-mini" aria-label="Remover linha">×</button></td>`;
+    const [startIn, endIn, textIn] = tr.querySelectorAll("input");
+    textIn.value = r.text || "";
+    const sync = () => { subsRows[i] = { start: +startIn.value || 0, end: +endIn.value || 0, text: textIn.value }; };
+    [startIn, endIn, textIn].forEach((inp) => inp.addEventListener("input", () => {
+      sync(); livePreviewLine = textIn.value; updateLivePreview();
+    }));
+    tr.addEventListener("click", () => {
+      tb.querySelectorAll("tr").forEach((x) => x.classList.remove("active"));
+      tr.classList.add("active"); livePreviewLine = textIn.value; updateLivePreview();
+    });
+    tr.querySelector("button").addEventListener("click", (e) => {
+      e.stopPropagation(); subsRows.splice(i, 1); renderSubsTable();
+    });
+    tb.appendChild(tr);
+  });
+}
+function readSubsTable() {
+  return subsRows.filter((r) => (r.text || "").trim())
+    .map((r) => ({ start: +r.start || 0, end: +r.end || 0, text: r.text.trim() }));
+}
+function srtText(rows) {
+  const fmt = (t) => { const ms = Math.round((+t || 0) * 1000);
+    const p = (n, l = 2) => String(n).padStart(l, "0");
+    return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`; };
+  return rows.map((r, i) => `${i + 1}\n${fmt(r.start)} --> ${fmt(r.end)}\n${r.text}\n`).join("\n");
+}
+function initLyrics() {
+  $("lyricsFile").addEventListener("change", async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const text = await f.text();
+    subsRows = parseLyricsFile(f.name, text);
+    if (/\.txt$/i.test(f.name)) $("lyricsText").value = text;
+    else $("lyricsText").value = subsRows.map((r) => r.text).join("\n");
+    renderSubsTable();
+    if (subsRows[0]) { livePreviewLine = subsRows[0].text; updateLivePreview(); }
+    $("lyricsMsg").textContent = `${subsRows.length} linha(s) de ${f.name} na tabela.`;
+    e.target.value = "";
+  });
+  $("btnLyricsSync").addEventListener("click", async () => {
+    const lyrics = $("lyricsText").value.trim();
+    if (!lyrics) { $("lyricsMsg").textContent = "Cole a letra primeiro (uma linha por verso)."; return; }
+    const btn = $("btnLyricsSync"); btn.disabled = true;
+    $("lyricsMsg").textContent = "Whisper ouvindo e sincronizando… (pode demorar no 1º uso)";
+    try {
+      const r = await fetch("/api/lyrics/sync", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ lyrics, audio_file: $("audioFile")?.value, language: $("lyricsLang").value }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) { $("lyricsMsg").textContent = "Erro: " + (data.error || `HTTP ${r.status}`); return; }
+      subsRows = (data.subtitles || data.lines || []).map((x) => ({
+        start: x.start ?? x.start_time ?? 0, end: x.end ?? x.end_time ?? 0, text: x.text || "" }));
+      renderSubsTable();
+      if (subsRows[0]) { livePreviewLine = subsRows[0].text; updateLivePreview(); }
+      $("lyricsMsg").textContent = `Sincronizado: ${data.count ?? subsRows.length} linhas na tabela. Confira e salve/exporte o .srt.`;
+    } catch (err) { $("lyricsMsg").textContent = "Erro de rede ao sincronizar."; }
+    finally { btn.disabled = false; }
+  });
+  $("btnSubsAdd").addEventListener("click", () => {
+    const last = subsRows[subsRows.length - 1];
+    subsRows.push({ start: last ? +last.end || 0 : 0, end: (last ? +last.end || 0 : 0) + 3, text: "" });
+    renderSubsTable();
+  });
+  $("btnSubsSave").addEventListener("click", async () => {
+    const rows = readSubsTable();
+    if (!rows.length) { $("lyricsMsg").textContent = "Tabela vazia: sincronize ou adicione linhas."; return; }
+    const name = $("subsFileName").value.trim() || "letra.srt";
+    try {
+      const r = await fetch("/api/subtitles/save", { method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ file: name, filename: name, subtitles: rows, srt: srtText(rows) }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) { $("lyricsMsg").textContent = "Erro ao salvar: " + (data.error || `HTTP ${r.status}`); return; }
+      savedSrtFile = data.file || data.filename || name;
+      $("lyricsMsg").textContent = `Salvo: ${savedSrtFile} (${rows.length} linhas).`;
+      await loadLibrary();
+      if ([...$("srtFile").options].some((o) => o.value === savedSrtFile)) {
+        $("srtFile").value = savedSrtFile;
+        $("srtFile").dispatchEvent(new Event("change", { bubbles: true }));
+      }
+    } catch (err) { $("lyricsMsg").textContent = "Erro de rede ao salvar."; }
+  });
+  $("btnSubsExport").addEventListener("click", () => {
+    const rows = readSubsTable();
+    if (savedSrtFile) { window.open(`/api/subtitles/export?file=${encodeURIComponent(savedSrtFile)}`); return; }
+    if (!rows.length) { $("lyricsMsg").textContent = "Nada pra exportar ainda."; return; }
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([srtText(rows)], { type: "text/plain" }));
+    a.download = $("subsFileName").value.trim() || "letra.srt"; a.click();
+    URL.revokeObjectURL(a.href);
+    $("lyricsMsg").textContent = "Exportado direto da tabela (salve antes pra exportar pelo servidor).";
+  });
+}
+
+/* --- YouTube: importar áudio/vídeo com progresso --- */
+function initYoutube() {
+  $("btnYtImport").addEventListener("click", async () => {
+    const url = $("ytUrl").value.trim(), kind = $("ytKind").value;
+    if (!url) { $("ytStatus").textContent = "Cole a URL do YouTube."; return; }
+    const btn = $("btnYtImport"); btn.disabled = true;
+    $("ytTrack").hidden = false; $("ytProgressBar").style.width = "5%";
+    $("ytStatus").textContent = "Importando…";
+    try {
+      const r = await fetch("/api/youtube/import", { method: "POST",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url, kind }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok || data.error) { $("ytStatus").textContent = "Erro: " + (data.error || `HTTP ${r.status}`); return; }
+      const jobId = data.job_id || data.id;
+      if (!jobId || data.status === "done") {
+        $("ytProgressBar").style.width = "100%";
+        $("ytStatus").textContent = `Pronto${data.file ? ": " + data.file : ""}.`;
+        await loadLibrary(); return;
+      }
+      for (let i = 0; i < 240; i++) {
+        await new Promise((res) => setTimeout(res, 1500));
+        let st = null;
+        for (const u of [`/api/youtube/import/status?job_id=${encodeURIComponent(jobId)}`,
+                         `/api/youtube/status?job_id=${encodeURIComponent(jobId)}`]) {
+          const sr = await fetch(u).catch(() => null);
+          if (sr && sr.ok) { st = await sr.json().catch(() => null); break; }
+        }
+        if (!st) continue;
+        const pct = st.progress ?? st.pct;
+        if (pct != null) $("ytProgressBar").style.width = `${Math.min(100, pct)}%`;
+        $("ytStatus").textContent = st.stage || st.message || st.status || "Importando…";
+        if (["done", "error", "cancelled"].includes(st.status)) {
+          if (st.status === "done") { $("ytProgressBar").style.width = "100%"; await loadLibrary(); }
+          $("ytStatus").textContent = st.status === "done"
+            ? `Pronto${st.file ? ": " + st.file : ""}.` : "Erro: " + (st.error || st.status);
+          break;
+        }
+      }
+    } catch (err) { $("ytStatus").textContent = "Erro de rede ao importar."; }
+    finally { btn.disabled = false; }
+  });
+}
+
+/* --- Tab bar flutuante (mobile): scroll + lembrar aba --- */
+function initTabBar() {
+  const bar = $("tabBar"); if (!bar) return;
+  const btns = [...bar.querySelectorAll("[data-tab]")];
+  const mark = (id) => btns.forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
+  btns.forEach((b) => b.addEventListener("click", () => {
+    mark(b.dataset.tab);
+    try { localStorage.setItem("bebezao-last-tab", b.dataset.tab); } catch (e) {}
+    $(b.dataset.tab)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+  }));
+  const last = localStorage.getItem("bebezao-last-tab");
+  mark(btns.some((b) => b.dataset.tab === last) ? last : "stepsPanel");
+  if ("IntersectionObserver" in window) {
+    const io = new IntersectionObserver((entries) => {
+      entries.forEach((en) => { if (en.isIntersecting) mark(en.target.id); });
+    }, { rootMargin: "-30% 0px -55% 0px" });
+    btns.forEach((b) => { const el = $(b.dataset.tab); if (el) io.observe(el); });
+  }
+}
+
+/* --- Aparência Auto/Claro/Escuro (vale p/ todos os temas) --- */
+document.querySelectorAll("[data-appearance-choice]").forEach((b) =>
+  b.addEventListener("click", () => saveUi({ appearance: b.dataset.appearanceChoice })));
+
+/* --- Ligação geral: manual vira Personalizado, preview/plano vivos --- */
+const STYLE_CONTROLS = ["presetKey", "fpsSelect", "framingMode", "syncMode", "subtitleMode",
+  "subtitleColor", "highlightColor", "kineticColors", "kineticEmoji", "maxWordsChunk",
+  "fxPixelate", "fxSharpness", "fxGrain", "fxFlash", "fxJump", "fxBoom", "fxSquash",
+  "fxShake", "fxZoom", "manualX", "manualY", "manualZoom", "manualStretch", "yoloCenter",
+  "subtitleFont", "subtitleSizePct", "subtitleScaleY", "subtitlePosPct", "subtitleLowercase",
+  "vignetteStrength", "ctaMode"];
+STYLE_CONTROLS.forEach((id) => {
+  const el = $(id); if (!el) return;
+  el.addEventListener("input", () => {
+    if (!applyingStylePreset && currentStylePreset) {
+      const base = stylePresets[currentStylePreset]?.name || currentStylePreset;
+      currentStylePreset = ""; $("stylePresetSelect").value = "";
+      $("stylePresetDesc").textContent = `Personalizado (base: ${base}).`;
+      $("stylePresetCost").hidden = true;
+      if (typeof syncIosSelects === "function") syncIosSelects();
+    }
+    syncRangeVals(); updateLivePreview(); schedulePlan();
+  });
+});
+document.querySelectorAll(".manual-toggle").forEach((t) =>
+  t.addEventListener("change", () => { syncManualToggles(); updateLivePreview(); schedulePlan(); }));
+document.querySelectorAll("#subPosGrid .pos-cell").forEach((c) =>
+  c.addEventListener("click", () => setTimeout(updateLivePreview, 0)));
+$("stylePresetSelect").addEventListener("change", (e) => {
+  if (e.target.value) applyStylePreset(e.target.value);
+  else { currentStylePreset = ""; $("stylePresetDesc").textContent = "Ajustes manuais."; $("stylePresetCost").hidden = true; }
+});
+syncManualToggles(); syncRangeVals();
+initLyrics(); initYoutube(); initTabBar();
+loadStylePresets();
+setTimeout(() => { updateLivePreview(); schedulePlan(); }, 800);

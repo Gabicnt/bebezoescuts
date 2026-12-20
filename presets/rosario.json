@@ -1,0 +1,32 @@
+{
+  "name": "Rosário — exemplo com card de encerramento",
+  "description": "Shake na batida + card de encerramento com título/artista.",
+  "beat_sensitivity": 0.6,
+  "cut_mode": "shake",
+  "min_cut": 0.8,
+  "overlay": {
+    "artist": "Acoguibo",
+    "end": null,
+    "note": "O card aparece nos últimos 8 segundos (ou no intervalo configurado na GUI). Substitua a imagem de overlay na aba Mídia & Efeitos — o título/artista acima são só o exemplo do preset.",
+    "start": null,
+    "title": "Rosário"
+  },
+  "resolution": "9:16",
+  "shake": true,
+  "squash": "compress_h",
+  "squash_intensity": 0.3,
+  "subtitle_style": {
+    "alignment": "center",
+    "color": "#FFFFFF",
+    "font_name": "Oswald",
+    "font_size": 72,
+    "margin_v": 90,
+    "max_chars_per_line": 28,
+    "outline": 4,
+    "outline_color": "#000000",
+    "position": "bottom",
+    "shadow": 3,
+    "shadow_color": "#000000"
+  },
+  "zoom": true
+}

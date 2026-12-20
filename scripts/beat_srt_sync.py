@@ -424,6 +424,10 @@ _ANIME_DIRECTION_SETS = {
         ("Esq → Dir", -1.0, 0.0, 1.0, 0.0),
         ("Dir → Esq", 1.0, 0.0, -1.0, 0.0),
     ],
+    "vertical": [
+        ("Cima → Baixo", 0.0, -1.0, 0.0, 1.0),
+        ("Baixo → Cima", 0.0, 1.0, 0.0, -1.0),
+    ],
     "cardinal": [
         ("Esq → Dir", -1.0, 0.0, 1.0, 0.0),
         ("Dir → Esq", 1.0, 0.0, -1.0, 0.0),
@@ -436,6 +440,7 @@ _ANIME_DIRECTION_SETS = {
 def assign_anime_directions(
     assignments: list[dict[str, Any]],
     direction_pool: str = "all",
+    frequency: str = "always",
     seed: int = 0,
 ) -> list[dict[str, Any]]:
     """Atribui vetores de movimento A(ax,ay)->B(bx,by) sem repetir a mesma direcao seguida."""
@@ -448,7 +453,19 @@ def assign_anime_directions(
     last_dx = 0.0
     last_dy = 0.0
 
-    for item in assignments:
+    for idx_seg, item in enumerate(assignments):
+        should_move = True
+        if frequency == "alternating":
+            should_move = (idx_seg % 2 == 0)
+        elif frequency == "random_50":
+            should_move = rng.random() < 0.50
+        elif frequency == "random_30":
+            should_move = rng.random() < 0.30
+
+        if not should_move:
+            item["motion"] = None
+            continue
+
         if not bag:
             bag = list(pool)
             rng.shuffle(bag)

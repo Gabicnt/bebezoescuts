@@ -26,13 +26,27 @@
   </header>
 
   <main class="layout">
-    <section class="panel form-panel">
+    <section class="panel form-panel" id="stepsPanel">
       <div class="quick-profiles">
         <span class="label-inline">Perfis rapidos:</span>
         <button type="button" id="btnProfileP2" class="btn btn-pill">Estilo Projeto 2 (4:5 Minimalista)</button>
         <button type="button" id="btnProfileP1" class="btn btn-pill">Estilo Projeto 1 (9:16 Turbo + CTA)</button>
         <button type="button" id="btnProfileAnime" class="btn btn-pill btn-pill-anime">Modo Anime (Beat + Movimento A&rarr;B)</button>
+        <div class="user-presets-bar">
+          <select id="userPresetSelect" title="Meus presets salvos"></select>
+          <button type="button" id="btnSavePreset" class="btn btn-mini">Salvar Preset</button>
+          <button type="button" id="btnDeletePreset" class="btn btn-mini" title="Excluir preset selecionado">Excluir</button>
+        </div>
       </div>
+
+      <section class="step-card style-preset-card" aria-label="Preset de estilo">
+        <div class="field">
+          <label for="stylePresetSelect">Preset de estilo</label>
+          <select id="stylePresetSelect"><option value="">Personalizado</option></select>
+        </div>
+        <p id="stylePresetDesc" class="preset-desc skeleton" aria-live="polite">Carregando presets…</p>
+        <span id="stylePresetCost" class="badge badge-info" hidden></span>
+      </section>
 
       <form id="renderForm" class="steps-stack">
         <!-- ETAPA 1 -->
@@ -78,12 +92,58 @@
             </div>
           </div>
 
+          <div class="sub-block yt-block">
+            <label class="field-title" for="ytUrl">Importar do YouTube</label>
+            <div class="yt-row">
+              <input type="url" id="ytUrl" placeholder="https://youtube.com/watch?v=…" inputmode="url" />
+              <div class="field yt-kind"><label for="ytKind">Tipo</label>
+                <select id="ytKind"><option value="audio">Áudio</option><option value="video">Vídeo</option></select></div>
+              <button type="button" id="btnYtImport" class="btn">Importar</button>
+            </div>
+            <div class="progress-track yt-track" hidden id="ytTrack"><div id="ytProgressBar" class="progress-fill" style="width:0%"></div></div>
+            <p id="ytStatus" class="muted" aria-live="polite"></p>
+          </div>
+
           <div class="sub-block">
             <div class="inline-between">
               <label class="field-title">Videos brutos (<code>brutos\</code>) &mdash; vazio usa todo o repertorio</label>
               <label class="btn btn-mini upload-btn">+ Enviar Brutos<input type="file" data-folder="brutos" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v" multiple hidden /></label>
             </div>
             <div id="rawVideosList" class="chip-list"></div>
+          </div>
+        </section>
+
+        <!-- LETRA -->
+        <section class="step-card" id="lyricsSection">
+          <div class="step-header">
+            <span class="step-badge">LETRA</span>
+            <div>
+              <h2>Letra e Sincronia</h2>
+              <p class="step-desc">Cole a letra ou abra .txt/.srt/.lrc, sincronize com Whisper e ajuste na tabela. Clicar numa linha mostra no preview.</p>
+            </div>
+          </div>
+          <div class="field">
+            <label for="lyricsText">Letra (uma linha por verso)</label>
+            <textarea id="lyricsText" rows="6" placeholder="cole a letra aqui…"></textarea>
+          </div>
+          <div class="lyrics-actions">
+            <label class="btn btn-mini upload-btn">Abrir .txt/.srt/.lrc<input type="file" id="lyricsFile" accept=".txt,.srt,.lrc" hidden /></label>
+            <div class="field lyrics-lang"><label for="lyricsLang">Idioma</label>
+              <select id="lyricsLang"><option value="pt">Português</option><option value="en">Inglês</option><option value="es">Espanhol</option><option value="auto">Automático</option></select></div>
+            <button type="button" id="btnLyricsSync" class="btn">Sincronizar (Whisper)</button>
+          </div>
+          <p id="lyricsMsg" class="muted" aria-live="polite"></p>
+          <div class="subs-table-wrap">
+            <table class="subs-table">
+              <thead><tr><th>Início (s)</th><th>Fim (s)</th><th>Texto</th><th></th></tr></thead>
+              <tbody id="subsTableBody"></tbody>
+            </table>
+          </div>
+          <div class="lyrics-actions">
+            <button type="button" id="btnSubsAdd" class="btn btn-mini">+ Linha</button>
+            <input type="text" id="subsFileName" placeholder="nome-do-arquivo.srt" aria-label="Nome do arquivo SRT" />
+            <button type="button" id="btnSubsSave" class="btn btn-mini">Salvar SRT</button>
+            <button type="button" id="btnSubsExport" class="btn btn-mini">Exportar SRT</button>
           </div>
         </section>
 
@@ -150,6 +210,16 @@
                       <option value="all">Todas (Esq/Dir, Cima/Baixo, Diagonais)</option>
                       <option value="cardinal">Cardeais (Esq/Dir, Cima/Baixo)</option>
                       <option value="horizontal">So Horizontais (Esq&harr;Dir alternando)</option>
+                      <option value="vertical">So Verticais (Cima&harr;Baixo alternando)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="animeFrequency">Frequencia nos cortes</label>
+                    <select id="animeFrequency">
+                      <option value="always">Sempre (em todos os cortes)</option>
+                      <option value="alternating">Alternado (1 sim, 1 parado)</option>
+                      <option value="random_50">Aleatorio (~50% dos cortes)</option>
+                      <option value="random_30">Sutil (~30% dos cortes)</option>
                     </select>
                   </div>
                   <div class="field">
@@ -191,6 +261,36 @@
                   <span id="animeTravelSummary">Percurso: A &rarr; B</span>
                   <span>100% (Muito rapido)</span>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="sub-block" id="manualFrameBlock">
+            <div class="inline-between">
+              <label class="field-title">Enquadramento manual × automático (item a item)</label>
+              <label class="checkbox-label"><input type="checkbox" id="yoloCenter" /> YOLO: centralizar a pessoa</label>
+            </div>
+            <div class="manual-grid">
+              <div class="manual-item">
+                <label class="checkbox-label"><input type="checkbox" class="manual-toggle" id="manualFrameToggle" /> Posição manual</label>
+                <label for="manualX">X (<span data-val-for="manualX">0.50</span>)</label>
+                <input type="range" id="manualX" min="0" max="1" step="0.01" value="0.5" disabled />
+                <label for="manualY">Y (<span data-val-for="manualY">0.50</span>)</label>
+                <input type="range" id="manualY" min="0" max="1" step="0.01" value="0.5" disabled />
+              </div>
+              <div class="manual-item">
+                <label class="checkbox-label"><input type="checkbox" class="manual-toggle" id="manualZoomToggle" /> Zoom manual</label>
+                <label for="manualZoom">Zoom (<span data-val-for="manualZoom">1.00</span>x)</label>
+                <input type="range" id="manualZoom" min="1" max="2.5" step="0.01" value="1" disabled />
+              </div>
+              <div class="manual-item">
+                <label class="checkbox-label"><input type="checkbox" class="manual-toggle" id="manualStretchToggle" /> Esticar manual</label>
+                <label for="manualStretch">Esticar vertical (<span data-val-for="manualStretch">1.00</span>x)</label>
+                <input type="range" id="manualStretch" min="0.7" max="1.6" step="0.01" value="1" disabled />
+              </div>
+              <div class="manual-item">
+                <label class="checkbox-label"><input type="checkbox" class="manual-toggle" id="manualSubToggle" /> Legenda manual</label>
+                <p class="muted">Posição pelo mapa 3×3 da Etapa 4; desligado = automático (centro).</p>
               </div>
             </div>
           </div>
@@ -251,6 +351,28 @@
               <label>Folga pre-fim (s) <input type="number" id="marginBeforeCut" min="0.1" max="1.5" step="0.05" value="0.35" /></label>
             </div>
           </div>
+
+          <div class="sub-block" id="effectsBlock">
+            <label class="field-title">Efeitos (nitidez antes do grão)</label>
+            <div class="grid-3 fx-grid">
+              <div class="field"><label for="fxPixelate">Pixelate / serrilhado (<span data-val-for="fxPixelate">1</span>x)</label>
+                <input type="range" id="fxPixelate" min="1" max="8" step="1" value="1" /></div>
+              <div class="field"><label for="fxSharpness">Nitidez (<span data-val-for="fxSharpness">0</span>)</label>
+                <input type="range" id="fxSharpness" min="0" max="100" step="1" value="0" /></div>
+              <div class="field"><label for="fxGrain">Grão (<span data-val-for="fxGrain">0</span>)</label>
+                <input type="range" id="fxGrain" min="0" max="100" step="1" value="0" /></div>
+              <div class="field"><label for="fxFlash">Flash na batida (<span data-val-for="fxFlash">0</span>)</label>
+                <input type="range" id="fxFlash" min="0" max="100" step="1" value="0" /></div>
+              <div class="field"><label for="fxJump">Salto / jump cut (<span data-val-for="fxJump">0</span>)</label>
+                <input type="range" id="fxJump" min="0" max="100" step="1" value="0" /></div>
+              <div class="field"><label for="fxBoom">Boom no grave (<span data-val-for="fxBoom">0</span>)</label>
+                <input type="range" id="fxBoom" min="0" max="100" step="1" value="0" /></div>
+              <div class="field"><label for="fxSquash">Squash (<span data-val-for="fxSquash">0</span>)</label>
+                <input type="range" id="fxSquash" min="0" max="100" step="1" value="0" /></div>
+              <label class="checkbox-label fx-toggle"><input type="checkbox" id="fxShake" /> Shake na batida</label>
+              <label class="checkbox-label fx-toggle"><input type="checkbox" id="fxZoom" /> Zoom progressivo</label>
+            </div>
+          </div>
         </section>
 
         <!-- ETAPA 4 -->
@@ -277,7 +399,7 @@
             </div>
             <div class="field">
               <label for="subtitleSizePct">Tamanho (% da largura)</label>
-              <input type="number" id="subtitleSizePct" min="3.5" max="10" step="0.2" value="5.8" />
+              <input type="number" id="subtitleSizePct" min="3.5" max="10" step="0.1" value="5.8" />
             </div>
             <div class="field">
               <label for="subtitlePosPct">Margem topo/base (%) <small id="posNote">(centro exato)</small></label>
@@ -291,6 +413,29 @@
               <label for="subtitleFadeOutMs">Fade-out suave (ms)</label>
               <input type="number" id="subtitleFadeOutMs" min="0" max="400" step="10" value="150" />
             </div>
+            <div class="field">
+              <label for="subtitleMode">Modo da legenda</label>
+              <select id="subtitleMode">
+                <option value="normal">Normal (frase inteira)</option>
+                <option value="semantic">Semântico (pedaços de sentido)</option>
+                <option value="kinetic">Kinetic (palavra por palavra)</option>
+                <option value="progressive">Progressivo (acumula palavras)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="subtitleColor">Cor da legenda</label>
+              <input type="color" id="subtitleColor" value="#ffffff" />
+            </div>
+            <div class="field">
+              <label for="highlightColor">Cor do destaque</label>
+              <input type="color" id="highlightColor" value="#ffd60a" />
+            </div>
+            <div class="field">
+              <label for="maxWordsChunk">Máx. palavras por pedaço</label>
+              <input type="number" id="maxWordsChunk" min="1" max="12" step="1" value="4" />
+            </div>
+            <label class="checkbox-label fx-toggle"><input type="checkbox" id="kineticColors" /> Kinetic colorido</label>
+            <label class="checkbox-label fx-toggle"><input type="checkbox" id="kineticEmoji" checked /> Kinetic com emojis</label>
           </div>
 
           <div class="sub-pos-studio">
@@ -380,16 +525,28 @@
           </div>
         </section>
 
-        <div class="submit-bar">
+        <div class="submit-bar" id="renderBar">
           <button type="submit" id="btnRender" class="btn btn-primary">Renderizar Video</button>
           <button type="button" id="btnCancel" class="btn btn-danger" disabled>Cancelar</button>
         </div>
       </form>
     </section>
 
-    <aside class="panel monitor-panel">
+    <aside class="panel monitor-panel" id="monitorPanel">
       <div class="monitor-sticky">
-        <div class="step-card monitor-card">
+        <div class="step-card monitor-card" id="livePreviewCard">
+          <div class="monitor-head"><h2>Preview ao vivo</h2><span id="planBadge" class="badge">sem renderizar</span></div>
+          <div id="livePreview" class="live-preview">
+            <div id="livePreviewBg" class="live-preview-bg"></div>
+            <div id="livePreviewGrain" class="live-preview-grain"></div>
+            <div id="livePreviewFlash" class="live-preview-flash"></div>
+            <span id="livePreviewText" class="live-preview-text">sua legenda aqui</span>
+          </div>
+          <p id="livePreviewCap" class="muted">Mexa nos controles: o preview atualiza na hora, sem renderizar.</p>
+          <p id="planMsg" class="muted" aria-live="polite"></p>
+        </div>
+
+        <div class="step-card monitor-card" id="renderMonitorCard">
           <div class="monitor-head">
             <h2>Progresso do Render</h2>
             <span id="jobStatusBadge" class="badge">idle</span>
@@ -422,6 +579,13 @@
     </aside>
   </main>
 
+  <nav id="tabBar" class="tab-bar" aria-label="Seções">
+    <button type="button" data-tab="stepsPanel">Etapas</button>
+    <button type="button" data-tab="lyricsSection">Letra</button>
+    <button type="button" data-tab="livePreviewCard">Preview</button>
+    <button type="button" data-tab="renderMonitorCard">Render</button>
+  </nav>
+
   <dialog id="configDialog" class="configDialog" aria-labelledby="configTitle">
   <form method="dialog" class="configSheet">
     <div class="configHead"><div><h2 id="configTitle">Personalizar</h2><p>Tema, cor e movimento. Fica salvo neste aparelho.</p></div><button class="configClose" value="close" aria-label="Fechar">×</button></div>
@@ -432,6 +596,12 @@
       <button type="button" data-theme-choice="macos"><span class="themeSwatch sw-mac"></span><b>macOS Aqua</b><small>Pinstripe e botões gel</small></button>
       <button type="button" data-theme-choice="beos"><span class="themeSwatch sw-beos"></span><b>BeOS</b><small>Aba amarela e bevel</small></button>
       <button type="button" data-theme-choice="gnome"><span class="themeSwatch sw-gnome"></span><b>GNOME</b><small>Adwaita e flat</small></button>
+    </div>
+    <h3>Aparência</h3>
+    <div class="appearanceSeg" role="radiogroup" aria-label="Aparência">
+      <button type="button" data-appearance-choice="auto">Automático</button>
+      <button type="button" data-appearance-choice="light">Claro</button>
+      <button type="button" data-appearance-choice="dark">Escuro</button>
     </div>
     <h3>Cor de destaque</h3>
     <div class="accentRow">

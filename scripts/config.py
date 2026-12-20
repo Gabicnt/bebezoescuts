@@ -12,6 +12,8 @@ DIRS = {
     "musicas": BASE_DIR / "musicas",
     "brutos": BASE_DIR / "brutos",
     "assets": BASE_DIR / "assets",
+    "assets_fonts": BASE_DIR / "assets" / "fonts",
+    "presets": BASE_DIR / "presets",
     "cache": BASE_DIR / "cache",
     "cache_scenes": BASE_DIR / "cache" / "scenes",
     "cache_audio": BASE_DIR / "cache" / "audio",
@@ -108,9 +110,33 @@ QUALITY_PRESETS = {
 
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"}
 AUDIO_EXTENSIONS = {".mp3", ".m4a", ".wav", ".aac", ".flac", ".ogg"}
-SUBTITLE_EXTENSIONS = {".srt"}
-IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
-FONT_EXTENSIONS = {".ttf", ".otf"}
+SUBTITLE_EXTENSIONS = {".srt", ".lrc", ".txt"}
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+FONT_EXTENSIONS = {".ttf", ".otf", ".woff", ".woff2"}
+
+# FPS: presets de qualidade seguem 24/30, mas params["fps"] (ou effects["fps"]
+# de um style preset, ex. i-wont) pode pedir ate 60.
+MAX_FPS = 60
+MIN_FPS = 1
+
+
+def clamp_fps(value: object, default: int = 30) -> int:
+    """Normaliza fps pedido via params para a faixa permitida (1..60)."""
+    try:
+        fps = int(round(float(value)))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        fps = default
+    return max(MIN_FPS, min(MAX_FPS, fps))
+
+
+# Upload: teto unico de 2 GiB (streaming, sem carregar na RAM) e whitelist
+# de extensoes por pasta de destino.
+MAX_UPLOAD_BYTES = 2 * 1024**3
+UPLOAD_EXTENSIONS = {
+    "musicas": AUDIO_EXTENSIONS | SUBTITLE_EXTENSIONS,
+    "brutos": VIDEO_EXTENSIONS,
+    "assets": IMAGE_EXTENSIONS | FONT_EXTENSIONS,
+}
 
 CPU_COUNT = os.cpu_count() or 4
 DEFAULT_THREADS = max(1, min(4, CPU_COUNT // 2))

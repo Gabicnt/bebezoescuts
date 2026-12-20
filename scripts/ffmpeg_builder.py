@@ -188,6 +188,10 @@ def build_segment_command(
     anime_overscan: float = 1.18,
     anime_travel: float = 0.75,
     anime_speed_pct: Optional[float] = None,
+    manual_x: float = 0.0,
+    manual_y: float = 0.0,
+    manual_zoom: float = 1.0,
+    manual_stretch: float = 1.0,
 ) -> list[str]:
     """Gera comando FFmpeg para normalizar um unico segmento curto em E:\\temp."""
     vf_chain: list[str] = []
@@ -211,13 +215,29 @@ def build_segment_command(
         anime_travel=anime_travel,
         anime_speed_pct=anime_speed_pct,
     )
+    manual_filter = ""
+    mz = max(1.0, min(4.0, float(manual_zoom or 1.0)))
+    ms = max(0.5, min(2.0, float(manual_stretch or 1.0)))
+    mx = max(-1.0, min(1.0, float(manual_x or 0.0)))
+    my = max(-1.0, min(1.0, float(manual_y or 0.0)))
+    if mz > 1.001 or abs(ms - 1.0) > 0.001 or mx or my:
+        # Enquadramento manual (port Bebezão): zoom/esticar + deslocar janela.
+        sw = int(round(dst_w * mz * ms)); sw += sw % 2
+        sh = int(round(dst_h * mz)); sh += sh % 2
+        sw = max(sw, dst_w); sh = max(sh, dst_h)
+        manual_filter = (
+            f"scale={sw}:{sh}:flags=lanczos,setsar=1,"
+            f"crop={dst_w}:{dst_h}:x='(iw-ow)/2*(1+{mx:.3f})':y='(ih-oh)/2*(1+{my:.3f})'"
+        )
     if "[bg]" in framing:
         # blur_pad usa grafo composto; separa via filter_complex
         prefix = f"[0:v]{','.join(vf_chain)}," if vf_chain else "[0:v]"
-        suffix = f",fps={fps},format=yuv420p[vout]"
+        suffix = (f",{manual_filter}" if manual_filter else "") + f",fps={fps},format=yuv420p[vout]"
         filter_arg = ["-filter_complex", f"{prefix}{framing}{suffix}", "-map", "[vout]"]
     else:
         vf_chain.append(framing)
+        if manual_filter:
+            vf_chain.append(manual_filter)
         if framing_mode != "anime_pan":
             vf_chain.append(f"fps={fps}")
         vf_chain.append("format=yuv420p")
@@ -255,6 +275,149 @@ def build_segment_command(
     ]
 
 
+def _thin_times(times: list[float], cap: int = 48) -> list[float]:
+    """Limita nº de termos nas expressões (beat a cada ~0,5s em vídeo
+    longo geraria expressão gigante); afina uniformemente."""
+    clean = sorted({round(float(t), 3) for t in times if float(t) >= 0})
+    if len(clean) <= cap:
+        return clean
+    step = len(clean) / cap
+    return [clean[int(i * step)] for i in range(cap)]
+
+
+def _pulse_expr(beats: list[float], decay: float = 0.09) -> str:
+    """1,0 no beat decaindo p/ 0 (soma de exponenciais, teto ~1)."""
+    terms = "+".join(
+        f"exp(-max(0,t-{b:.3f})/{decay:.3f})*gte(t,{b:.3f})" for b in beats)
+    return f"min(1,{terms})" if terms else "0"
+
+
+def _build_effects_chain(
+    effects: dict[str, Any],
+    beat_times: Optional[list[float]],
+    segment_durations: list[float],
+    width: int,
+    height: int,
+    total_duration: float,
+) -> str:
+    """Cadeia de efeitos de fundo (antes da legenda: letra limpa).
+
+    Chaves (formato dos presets do Bebezão): pixelate (int>1),
+    sharpness, noise, flash_beat/flash_intensity, beat_boom/
+    boom_intensity, jump_cut/jump_factor, shake/shake_amplitude,
+    squash/squash_intensity, zoom/zoom_amount. Sem efeito ativo
+    devolve "" (comando idêntico ao original). Pulsos usam
+    beat_times; sem ele, os inícios dos segmentos (cortes no beat);
+    beat_times=[] desliga pulso (shake vira contínuo).
+    """
+    def _num(key: str, default: float = 0.0) -> float:
+        try:
+            return float(effects.get(key, default) or 0)
+        except (TypeError, ValueError):
+            return default
+
+    def _on(key: str) -> bool:
+        v = effects.get(key)
+        return bool(v) and v != "none"
+
+    boundaries: list[float] = []
+    acc = 0.0
+    for dur in segment_durations[:-1]:
+        acc += float(dur)
+        boundaries.append(round(acc, 3))
+    beats = _thin_times(beat_times if beat_times is not None
+                        else [0.0, *boundaries])
+    pulse = _pulse_expr(beats)
+
+    parts: list[str] = []
+
+    # Squash anamórfico: deforma o conteúdo, canvas continua width×height.
+    squash = str(effects.get("squash") or "none")
+    if squash in ("compress_h", "stretch_h"):
+        inten = max(0.0, min(0.5, _num("squash_intensity", 0.25)))
+        sx, sy = (1.0 - inten, 1.0 + inten) if squash == "compress_h" \
+            else (1.0 + inten, 1.0 - inten)
+        tw = int(width * sx) // 2 * 2
+        th = int(height * sy) // 2 * 2
+        pw, ph = max(width, tw), max(height, th)
+        parts.append(
+            f"scale={tw}:{th},pad={pw}:{ph}:({pw}-iw)/2:({ph}-ih)/2:black,"
+            f"crop={width}:{height}:({pw}-{width})/2:({ph}-{height})/2,setsar=1")
+
+    # Shake: crop deslocado senoidal (amplitude modulada pelo pulso).
+    if _on("shake"):
+        amp = int(max(2, min(16, _num("shake_amplitude", 6))))
+        env = pulse if beats else "1"
+        parts.append(
+            f"crop=w={width - 2 * amp}:h={height - 2 * amp}:"
+            f"x='{amp}+{amp}*sin(t*47)*({env})':"
+            f"y='{amp}+{amp}*cos(t*39)*({env})',"
+            f"pad={width}:{height}:{amp}:{amp}:black")
+
+    # Zoom lento + boom + jump num scale/crop só (eval=frame).
+    factor_terms: list[str] = []
+    if _on("zoom"):
+        amount = max(0.0, min(0.35, _num("zoom_amount", 0.12)))
+        if amount > 0:
+            if 1 < len(segment_durations) <= 32 and boundaries:
+                # Reinicia a cada segmento: t local = t - início do trecho.
+                expr = "0"
+                for b in boundaries:
+                    expr = f"max({expr},{b:.3f}*gte(t,{b:.3f}))"
+                local = f"(t-({expr}))"
+                seg_dur = max(0.1, total_duration / len(segment_durations))
+                factor_terms.append(
+                    f"(1+{amount:.3f}*min(1,{local}/{seg_dur:.3f}))")
+            else:
+                factor_terms.append(
+                    f"(1+{amount:.3f}*min(1,t/{max(0.1, total_duration):.3f}))")
+    if _on("beat_boom") and beats:
+        boom = max(0.0, min(0.15, _num("boom_intensity", 0.06)))
+        if boom > 0:
+            factor_terms.append(f"(1+{boom:.4f}*({pulse}))")
+    if _on("jump_cut") and boundaries:
+        # Alterna o enquadramento a cada corte (punch in/out), sem
+        # depender de beat_times: índice do segmento via soma de gte.
+        jump = max(0.0, min(0.18, (_num("jump_factor", 2.0) - 1.0) * 0.06))
+        if jump > 0:
+            idx_expr = "+".join(f"gte(t,{b:.3f})" for b in _thin_times(boundaries, 64))
+            factor_terms.append(f"(1+{jump:.4f}*mod({idx_expr},2))")
+    if factor_terms:
+        factor = "*".join(factor_terms)
+        parts.append(
+            f"scale=w='trunc(iw*({factor})/2)*2':"
+            f"h='trunc(ih*({factor})/2)*2':eval=frame,"
+            f"crop={width}:{height}")
+
+    # Pixelate PSX: reduz e amplia com neighbor (pixel blocado).
+    pixelate = int(_num("pixelate", 1))
+    if pixelate > 1:
+        pixelate = min(8, pixelate)
+        small_w = max(2, (width // pixelate) // 2 * 2)
+        small_h = max(2, (height // pixelate) // 2 * 2)
+        parts.append(
+            f"scale={small_w}:{small_h}:flags=neighbor,"
+            f"scale={width}:{height}:flags=neighbor")
+
+    # Nitidez antes do grão (senão o unsharp amplifica o ruído).
+    sharp = max(0.0, min(2.0, _num("sharpness")))
+    if sharp > 0:
+        parts.append(f"unsharp=5:5:{sharp:.2f}:5:5:0.0")
+    noise = max(0.0, min(50.0, _num("noise")))
+    if noise > 0:
+        parts.append(f"noise=alls={noise:.0f}:allf=t+u")
+
+    # Flash no beat: eq com enable nas janelas dos beats.
+    if _on("flash_beat") and beats:
+        flash = max(0.0, min(0.5, _num("flash_intensity", 0.18)))
+        if flash > 0:
+            windows = "+".join(f"between(t,{b:.3f},{b + 0.12:.3f})"
+                               for b in beats)
+            parts.append(f"eq=brightness={flash:.3f}:enable='{windows}'")
+
+    return ",".join(parts)
+
+
 def build_final_compose_command(
     ffmpeg_bin: str,
     concat_file: Path,
@@ -279,8 +442,16 @@ def build_final_compose_command(
     cover_path: Optional[Path] = None,
     cta_outro_dur: float = 2.8,
     outro_start: Optional[float] = None,
+    effects: Optional[dict[str, Any]] = None,
+    beat_times: Optional[list[float]] = None,
 ) -> list[str]:
-    """Monta comando final de composicao (concat/xfade + vinheta + legenda ASS + capa/CTA + audio)."""
+    """Monta comando final de composicao (concat/xfade + vinheta + legenda ASS + capa/CTA + audio).
+
+    effects/beat_times (opcionais, formato dos presets do Bebezão):
+    pixelate, sharpness, noise, flash_beat, beat_boom, jump_cut,
+    shake, squash, zoom — aplicados no fundo, antes da legenda.
+    Sem effects, o comando é idêntico ao original.
+    """
     cmd: list[str] = [
         ffmpeg_bin,
         "-y",
@@ -332,6 +503,15 @@ def build_final_compose_command(
         filter_parts.append(f"{v_cur}vignette=angle={angle:.4f}:eval=init[v_vig]")
         v_cur = "[v_vig]"
 
+    # 1.5. Efeitos de fundo (pixelate/boom/flash/...) antes da legenda
+    if effects:
+        chain = _build_effects_chain(
+            effects, beat_times, segment_durations, width, height,
+            total_duration)
+        if chain:
+            filter_parts.append(f"{v_cur}{chain}[v_fx]")
+            v_cur = "[v_fx]"
+
     outro_st = outro_start if outro_start is not None else max(0.0, total_duration - cta_outro_dur)
 
     # 2. Fundo escurecido no outro (se modo outro)
@@ -372,7 +552,8 @@ def build_final_compose_command(
             v_cur = "[v_cov]"
 
     # 4. Legenda ASS + textos de CTA (via caminho relativo ao cwd para evitar problemas de ':' no Windows)
-    fonts_esc = escape_filter_path(assets_dir)
+    fonts_dir = assets_dir / "fonts"
+    fonts_esc = escape_filter_path(fonts_dir if fonts_dir.is_dir() else assets_dir)
     filter_parts.append(f"{v_cur}ass={ass_filename}:fontsdir='{fonts_esc}',format=yuv420p[v_final]")
 
     cmd += [

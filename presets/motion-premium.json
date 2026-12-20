@@ -1,0 +1,73 @@
+{
+ "beat_sensitivity": 0.5,
+ "cut_mode": "scene",
+ "description": "Notícia limpa com brief de motion por cena: referência visual, entrada/saída, easing e timing sincronizado com a palavra falada. Um movimento principal por ideia, sobre foto real.",
+ "min_cut": 2.0,
+ "name": "Motion premium — brief por cena",
+ "overlay": {
+  "artist": "",
+  "end": null,
+  "start": null,
+  "title": ""
+ },
+ "resolution": "9:16",
+ "retention": {
+  "contextual_animation_only": true,
+  "generic_icons_or_emojis": false,
+  "max_contextual_sfx": 1,
+  "max_highlights_per_chunk": 1,
+  "max_words_per_chunk": 4,
+  "pause_before_payoff_seconds": [
+   0.25,
+   0.4
+  ],
+  "reveal_before_voice": false,
+  "semantic_highlight_markup": "**palavra**",
+  "sfx_per_word": false,
+  "single_font": true
+ },
+ "shake": false,
+ "squash": "none",
+ "squash_intensity": 0.25,
+ "subtitle_style": {
+  "alignment": "center",
+  "color": "#FFFFFF",
+  "font_name": "Liberation Sans",
+  "font_size": 96,
+  "highlight_color": "#FFD200",
+  "margin_v": 420,
+  "max_chars_per_line": 18,
+  "max_words_per_chunk": 4,
+  "outline": 4,
+  "outline_color": "#000000",
+  "position": "middle",
+  "semantic_highlight": true,
+  "shadow": 2,
+  "shadow_color": "#000000"
+ },
+ "zoom": true,
+ "motion_brief": {
+  "reference_required": true,
+  "one_main_movement_per_idea": true,
+  "entry_ms": [
+   240,
+   380
+  ],
+  "exit_ms": [
+   160,
+   240
+  ],
+  "easing": "ease-out cubic (entrada), ease-in (saída); sem bounce em notícia",
+  "sync": "animação entra na palavra-chave falada, nunca antes do payoff",
+  "hierarchy": "foto real > legenda > crédito/fonte; nada compete com a legenda",
+  "max_words_on_screen": 5,
+  "deterministic": true,
+  "checklist": [
+   "referência de motion escolhida",
+   "timing por cena escrito",
+   "easing definido",
+   "primeiro frame legível sem som",
+   "sem efeito repetido por palavra"
+  ]
+ }
+}

@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import random
+import re
 import struct
 import textwrap
+import unicodedata
 from pathlib import Path
 from typing import Any, Optional
 
@@ -92,6 +95,196 @@ def _wrap_short_phrase(text: str, max_chars: int) -> str:
     return r"\N".join(_escape_ass_text(line) for line in wrapped[:2])
 
 
+def _ass_colour(hexcolor: str, alpha: str = "00") -> str:
+    """#RRGGBB -> &HAABBGGRR (cor de Style ASS). Inválido cai p/ branco."""
+    h = str(hexcolor or "").strip().lstrip("#")
+    if len(h) != 6 or any(c not in "0123456789abcdefABCDEF" for c in h):
+        return "&H00FFFFFF"
+    return f"&H{alpha}{h[4:6]}{h[2:4]}{h[0:2]}".upper()
+
+
+def _ass_colour_tag(hexcolor: str) -> str:
+    """#RRGGBB -> &HBBGGRR& (tag \\c inline)."""
+    return "&H" + _ass_colour(hexcolor)[4:] + "&"
+
+
+def _semantic_tokens(text: str) -> list[tuple[str, bool]]:
+    """Palavras com destaque editorial marcado como **palavra**.
+
+    O destaque é semântico (verbo/mudança/consequência do roteiro),
+    não karaokê: palavra comum nunca acende só por estar sendo falada.
+    """
+    tokens: list[tuple[str, bool]] = []
+    highlighted = False
+    for raw in text.replace("\n", " ").split():
+        starts = raw.startswith("**")
+        ends = raw.endswith("**") and len(raw) > 4
+        word = raw.strip("*")
+        if starts:
+            highlighted = True
+        if word:
+            tokens.append((word, highlighted))
+        if ends:
+            highlighted = False
+    return tokens
+
+
+def _word_times(cue: dict[str, Any], count: int) -> tuple[list[float], list[float]]:
+    """Tempos por palavra: reais (cue['words']) ou proporcionais ao tamanho."""
+    timed = cue.get("words") or []
+    if len(timed) == count:
+        return ([float(w["start"]) for w in timed],
+                [float(w["end"]) for w in timed])
+    words = cue["text"].replace("\n", " ").split()
+    weights = [len(w.strip("*")) + 2 +
+               (5 if w.rstrip("*")[-1:] in ".?!" else
+                2 if w.rstrip("*")[-1:] in ",:;" else 0) for w in words]
+    total = sum(weights) or 1
+    starts, ends, acc = [], [], 0.0
+    span = float(cue["end"]) - float(cue["start"])
+    for weight in weights:
+        starts.append(float(cue["start"]) + span * acc / total)
+        acc += weight
+        ends.append(float(cue["start"]) + span * acc / total)
+    return starts, ends
+
+
+def _semantic_dialogues(
+    cue: dict[str, Any], *, pos_tag: str, lowercase: bool,
+    primary_tag: str, highlight_tag: str, max_words_chunk: int,
+    pulse: bool,
+) -> list[str]:
+    """Chunks progressivos: palavra entra uma a uma, ** ganha cor.
+
+    ``pulse`` (semantic) também escala a palavra destacada;
+    progressive destaca só na cor.
+    """
+    raw = cue["text"].lower() if lowercase else cue["text"]
+    tokens = _semantic_tokens(raw)
+    if not tokens or cue["end"] <= cue["start"]:
+        return []
+    starts, ends = _word_times(cue, len(tokens))
+    max_words = max(2, min(6, int(max_words_chunk or 4)))
+
+    chunks: list[list[int]] = []
+    current: list[int] = []
+    for i, (word, _) in enumerate(tokens):
+        current.append(i)
+        if len(current) >= max_words or word[-1:] in ".?!:;":
+            chunks.append(current)
+            current = []
+    if current:
+        chunks.append(current)
+
+    out: list[str] = []
+    for chunk in chunks:
+        break_before = (len(chunk) + 1) // 2
+        for pos, idx in enumerate(chunk):
+            pieces: list[str] = []
+            for j, visible_idx in enumerate(chunk[:pos + 1]):
+                word, marked = tokens[visible_idx]
+                if j == break_before:
+                    pieces.append(r"\N")
+                elif j:
+                    pieces.append(" ")
+                if marked:
+                    scale = (r"\fscx100\fscy100\t(0,140,\fscx108\fscy108)"
+                             if pulse else "")
+                    pieces.append(
+                        rf"{{\c{highlight_tag}{scale}}}{_escape_ass_text(word)}"
+                        rf"{{\c{primary_tag}\fscx100\fscy100}}")
+                else:
+                    pieces.append(_escape_ass_text(word))
+            start = starts[idx]
+            end = (starts[chunk[pos + 1]] if pos + 1 < len(chunk)
+                   else ends[chunk[-1]])
+            if end <= start:
+                end = start + 0.08
+            out.append(
+                f"Dialogue: 2,{_fmt_ass_time(start)},{_fmt_ass_time(end)},"
+                f"Lyric,,0,0,0,,{pos_tag}{''.join(pieces)}")
+    return out
+
+
+# Lyric kinetic (preset "I won't"): cada palavra entra pulando num ponto
+# da tela, construindo a linha. Slots em fração da tela (x/1080, y/1920
+# do original) p/ escalar p/ qualquer width/height. Seed fixa:
+# mesmo render, mesmo resultado.
+_KINETIC_SLOTS = [
+    (300, 780), (760, 840), (540, 960), (280, 1080), (780, 1140),
+    (540, 760), (300, 960), (780, 980), (540, 1160), (430, 860),
+]
+_KINETIC_COLOURS = ["&HFFFFFF&", "&HFFE500&", "&H4DD9FF&",
+                    "&HD97AFF&", "&H6EFF9D&"]
+# Emoji só quando a palavra combina (nada de emoji aleatório).
+_KINETIC_EMOJI = {
+    "noite": "🌙", "lua": "🌙", "estrela": "⭐", "estrelas": "⭐",
+    "ceu": "☁️", "sonho": "💭", "sonhos": "💭", "amor": "❤️",
+    "coracao": "❤️", "fogo": "🔥", "estrada": "🛣️", "rua": "🛣️",
+    "correndo": "🏃", "corre": "🏃", "velocidade": "💨", "carro": "🚗",
+    "chuva": "🌧️", "sol": "☀️", "mar": "🌊", "dinheiro": "💸",
+    "musica": "🎵", "danca": "💃", "festa": "🎉", "casa": "🏠",
+    "cidade": "🌆", "morte": "💀", "vida": "🌱", "olhos": "👀",
+    "beijo": "💋", "lagrima": "💧", "lagrimas": "💧", "sangue": "🩸",
+    "night": "🌙", "moon": "🌙", "star": "⭐", "love": "❤️",
+    "heart": "❤️", "fire": "🔥", "road": "🛣️", "run": "🏃",
+    "running": "🏃", "rain": "🌧️", "sun": "☀️", "dream": "💭",
+}
+
+
+def _emoji_for(word: str) -> str:
+    key = unicodedata.normalize("NFKD", word.lower())
+    key = "".join(c for c in key if not unicodedata.combining(c))
+    return _KINETIC_EMOJI.get(re.sub(r"[^a-z]", "", key), "")
+
+
+def _kinetic_dialogues(
+    cues: list[dict[str, Any]], *, width: int, height: int,
+    base_font_px: int, lowercase: bool, primary_tag: str,
+    kinetic_colors: bool, kinetic_emoji: bool, outro_start: float,
+) -> list[str]:
+    rng = random.Random(42)
+    sx, sy = width / 1080.0, height / 1920.0
+    out: list[str] = []
+    for line_i, cue in enumerate(cues):
+        raw = cue["text"].lower() if lowercase else cue["text"]
+        words = [w.strip("*") for w in raw.split() if w.strip("*")]
+        if not words or cue["end"] <= cue["start"] or cue["start"] >= outro_start - 0.05:
+            continue
+        starts, _ = _word_times({**cue, "text": " ".join(words)}, len(words))
+        slots = _KINETIC_SLOTS[:]
+        rng.shuffle(slots)
+        w_end = min(float(cue["end"]) + 0.12, outro_start)
+        for i, word in enumerate(words):
+            w_start = starts[i]
+            if w_start >= w_end:
+                continue
+            x = int(round(slots[i % len(slots)][0] * sx))
+            y = int(round(slots[i % len(slots)][1] * sy))
+            half = int(round((90 + len(word) * 34) * sx))
+            x = min(max(x, half), max(half, width - half))
+            rel = 1.36 if len(word) <= 3 else 1.14 if len(word) <= 5 else 0.89
+            size = max(10, int(base_font_px * rel * rng.uniform(0.9, 1.15)))
+            angle = rng.choice([-7, -4, -2, 0, 2, 4, 7])
+            colour = (_KINETIC_COLOURS[(line_i + i) % len(_KINETIC_COLOURS)]
+                      if kinetic_colors and i % 3 == 2 else primary_tag)
+            dx = int(round(rng.choice([-36, -18, 0, 18, 36]) * sx))
+            dy = int(round(rng.choice([-24, 0, 24]) * sy))
+            text = _escape_ass_text(word)
+            if kinetic_emoji and _emoji_for(word):
+                text += " " + _emoji_for(word)
+            effect = (
+                rf"{{\an5\pos({x},{y})\fs{size}\frz{angle}\c{colour}"
+                rf"\fscx0\fscy0\t(0,110,\fscx118\fscy118)"
+                rf"\t(110,190,\fscx100\fscy100)"
+                rf"\move({x},{y},{x + dx},{y + dy},190,"
+                rf"{max(300, int((w_end - w_start) * 1000))})\fad(0,140)}}")
+            out.append(
+                f"Dialogue: 2,{_fmt_ass_time(w_start)},{_fmt_ass_time(w_end)},"
+                f"Lyric,,0,0,0,,{effect}{text}")
+    return out
+
+
 def generate_ass_file(
     out_path: Path,
     cues: list[dict[str, Any]],
@@ -114,8 +307,26 @@ def generate_ass_file(
     cta_outro_dur: float = 2.8,
     outro_start: Optional[float] = None,
     has_cover: bool = False,
+    subtitle_mode: str = "normal",
+    highlight_color: str = "#FFD200",
+    kinetic_colors: bool = False,
+    kinetic_emoji: bool = True,
+    max_words_chunk: int = 4,
+    subtitle_color: str = "#FFFFFF",
+    outline_color: Optional[str] = None,
 ) -> Path:
-    """Escreve um arquivo .ass estilizado (legendas com mapa 3x3 + identidade/CTA opcional)."""
+    """Escreve um arquivo .ass estilizado (legendas com mapa 3x3 + identidade/CTA opcional).
+
+    subtitle_mode: "normal" (idêntico ao comportamento original),
+    "semantic"/"progressive" (chunks progressivos, destaque **palavra**
+    em highlight_color) ou "kinetic" (palavra por palavra em slots
+    escalados p/ width/height; cores/emoji opcionais).
+    outline_color=None mantém o contorno translúcido original.
+    """
+    if subtitle_mode not in ("normal", "semantic", "progressive", "kinetic"):
+        subtitle_mode = "normal"
+    lyric_colour = _ass_colour(subtitle_color)
+    outline_colour = _ass_colour(outline_color) if outline_color else "&H78000000"
     base_font_px = max(14, int(round(width * (font_size_pct / 100.0))))
     margin_lr = max(16, int(round(width * 0.08)))
     ass_align = alignment if 1 <= alignment <= 9 else 5
@@ -146,7 +357,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Lyric,{font_name},{base_font_px},&H00FFFFFF,&H00FFFFFF,&H78000000,&H90000000,0,0,0,0,100,{scale_y_pct},0,0,1,{outline_px},{shadow_px},{ass_align},{margin_lr},{margin_lr},{margin_v},1
+Style: Lyric,{font_name},{base_font_px},{lyric_colour},{lyric_colour},{outline_colour},&H90000000,0,0,0,0,100,{scale_y_pct},0,0,1,{outline_px},{shadow_px},{ass_align},{margin_lr},{margin_lr},{margin_v},1
 Style: OutroTitle,Arial,{title_px},&H00FFFFFF,&H00FFFFFF,&H80000000,&H90000000,-1,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,24,24,10,1
 Style: OutroArtist,Arial,{artist_px},&H00D4D4D4,&H00FFFFFF,&H80000000,&H90000000,0,0,0,0,100,100,0,0,1,{outline_px},{shadow_px},5,24,24,10,1
 Style: OutroCTA,Arial,{cta_px},&H000A0A0A,&H000A0A0A,&H0060D71D,&H0060D71D,-1,0,0,0,100,100,0,0,1,0,0,5,24,24,10,1
@@ -187,6 +398,15 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     else:
         eff_outro_start = total_duration + 10.0
 
+    if subtitle_mode == "kinetic":
+        lines.extend(_kinetic_dialogues(
+            cues, width=width, height=height, base_font_px=base_font_px,
+            lowercase=lowercase,
+            primary_tag=_ass_colour_tag(subtitle_color),
+            kinetic_colors=kinetic_colors, kinetic_emoji=kinetic_emoji,
+            outro_start=eff_outro_start))
+        cues = []
+
     for cue in cues:
         c_start = cue["start"]
         c_end = cue["end"]
@@ -196,6 +416,18 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             c_end = min(c_end, eff_outro_start)
         if c_end - c_start < 0.08:
+            continue
+
+        if subtitle_mode in ("semantic", "progressive"):
+            lines.extend(_semantic_dialogues(
+                {**cue, "end": c_end},
+                pos_tag=f"{{\\an{ass_align}\\pos({pos_x},{pos_y})"
+                        f"\\fad({fade_in_ms},{fade_out_ms})}}",
+                lowercase=lowercase,
+                primary_tag=_ass_colour_tag(subtitle_color),
+                highlight_tag=_ass_colour_tag(highlight_color),
+                max_words_chunk=max_words_chunk,
+                pulse=subtitle_mode == "semantic"))
             continue
 
         raw_txt = cue["text"].lower() if lowercase else cue["text"]
