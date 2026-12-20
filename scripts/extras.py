@@ -142,7 +142,9 @@ def _map_preset(slug: str, data: dict[str, Any]) -> dict[str, Any]:
     max_cut = round(_clamp(min_cut * 4.0, min_cut + 0.4, 6.0), 3)
 
     # Legenda
-    if style.get("kinetic") or raw_eff.get("kinetic_lyric"):
+    if str(style.get("subtitle_mode") or "").startswith("motion-"):
+        subtitle_mode = str(style["subtitle_mode"])
+    elif style.get("kinetic") or raw_eff.get("kinetic_lyric"):
         subtitle_mode = "kinetic"
     elif style.get("semantic_highlight"):
         subtitle_mode = "semantic"

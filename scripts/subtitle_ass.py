@@ -285,6 +285,107 @@ def _kinetic_dialogues(
     return out
 
 
+# Motion de legenda inspirado nas categorias do BadFX (Words/Lines/
+# Letters + easings Sine/Cubic/Expo/Elastic). Implementação própria:
+# BadFX é plugin proprietário gratuito (conta + packs pagos), não é
+# open source — nenhum asset/código dele é usado aqui. Só o princípio
+# de composição: unidade de animação (palavra/linha/letra), stagger
+# sincronizado com a fala e curva de easing por entrada.
+MOTION_MODES = ("motion-words", "motion-lines", "motion-letters",
+                "motion-elastic")
+
+
+def _motion_dialogues(
+    cue: dict[str, Any], *, mode: str, ass_align: int,
+    pos_x: int, pos_y: int, height: int, lowercase: bool,
+    primary_tag: str, highlight_tag: str, fade_out_ms: int,
+    max_chars: int,
+) -> list[str]:
+    raw = cue["text"].lower() if lowercase else cue["text"]
+    tokens = _semantic_tokens(raw)
+    if not tokens or cue["end"] <= cue["start"]:
+        return []
+    starts, ends = _word_times(cue, len(tokens))
+    base = rf"{{\an{ass_align}\pos({pos_x},{pos_y})}}"
+    out: list[str] = []
+
+    def dialogue(start: float, end: float, body: str) -> None:
+        if end <= start:
+            end = start + 0.08
+        out.append(
+            f"Dialogue: 2,{_fmt_ass_time(start)},{_fmt_ass_time(end)},"
+            f"Lyric,,0,0,0,,{body}")
+
+    if mode == "motion-lines":
+        # Linha inteira sobe desfocada e assenta (ease-out expo via
+        # aceleração <1 no \t), saída curta.
+        dy = max(18, int(round(height * 0.035)))
+        wrapped = _wrap_short_phrase(
+            " ".join(w for w, _ in tokens), max_chars=max_chars)
+        fx = (rf"{{\an{ass_align}"
+              rf"\move({pos_x},{pos_y + dy},{pos_x},{pos_y},0,340)"
+              rf"\fad(120,{fade_out_ms})\blur7\t(0,340,0.35,\blur0)"
+              rf"\fscx94\fscy94\t(0,340,0.35,\fscx100\fscy100)}}")
+        dialogue(float(cue["start"]), float(cue["end"]), fx + wrapped)
+        return out
+
+    # Palavras/letras: prefixo centralizado crescendo (reserva
+    # invisível deixaria o começo torto na tela).
+    units: list[tuple[str, bool, float, float]] = []
+    if mode == "motion-letters":
+        for (word, marked), ws, we in zip(tokens, starts, ends):
+            letters = list(word)
+            step = (we - ws) / max(1, len(letters))
+            for li, ch in enumerate(letters):
+                units.append((ch, marked, ws + li * step,
+                              ws + (li + 1) * step))
+            units.append((" ", marked, we, we))
+        if units:
+            units.pop()
+    else:
+        for (word, marked), ws, we in zip(tokens, starts, ends):
+            units.append((word, marked, ws, we))
+
+    # Quebra de linha estável no meio (mesma regra dos chunks).
+    break_at = None
+    if mode != "motion-letters" and len(units) > 4:
+        break_at = (len(units) + 1) // 2
+
+    for pos, (_, _, u_start, _) in enumerate(units):
+        if units[pos][0] == " ":
+            continue
+        pieces: list[str] = []
+        for j, (text, marked, _, _) in enumerate(units[:pos + 1]):
+            if break_at is not None and j == break_at:
+                pieces.append(r"\N")
+            elif j and mode != "motion-letters":
+                pieces.append(" ")
+            colour = highlight_tag if marked else primary_tag
+            if j < pos:
+                pieces.append(rf"{{\c{colour}\alpha&H00&}}"
+                              f"{_escape_ass_text(text)}")
+            elif j == pos:
+                if mode == "motion-elastic":
+                    anim = (r"\fscx0\fscy0\t(0,150,0.4,\fscx128\fscy128)"
+                            r"\t(150,240,1.6,\fscx92\fscy92)"
+                            r"\t(240,340,0.5,\fscx100\fscy100)")
+                elif mode == "motion-letters":
+                    anim = (r"\fscx40\fscy40"
+                            r"\t(0,200,0.35,\fscx112\fscy112)"
+                            r"\t(200,300,0.6,\fscx100\fscy100)")
+                else:  # motion-words: expo, sem bounce
+                    anim = (r"\fscx62\fscy62"
+                            r"\t(0,300,0.3,\fscx100\fscy100)")
+                pieces.append(
+                    rf"{{\c{colour}\alpha&H00&{anim}}}"
+                    f"{_escape_ass_text(text)}"
+                    r"{\fscx100\fscy100}")
+        nxt = [u[2] for u in units[pos + 1:] if u[0] != " "]
+        end = nxt[0] if nxt else float(cue["end"])
+        dialogue(u_start, end, base + "".join(pieces))
+    return out
+
+
 def generate_ass_file(
     out_path: Path,
     cues: list[dict[str, Any]],
@@ -319,11 +420,13 @@ def generate_ass_file(
 
     subtitle_mode: "normal" (idêntico ao comportamento original),
     "semantic"/"progressive" (chunks progressivos, destaque **palavra**
-    em highlight_color) ou "kinetic" (palavra por palavra em slots
-    escalados p/ width/height; cores/emoji opcionais).
+    em highlight_color), "kinetic" (palavra por palavra em slots
+    escalados p/ width/height; cores/emoji opcionais) ou motion-*
+    (palavras/linhas/letras/elástico, stagger + easing, layout fixo).
     outline_color=None mantém o contorno translúcido original.
     """
-    if subtitle_mode not in ("normal", "semantic", "progressive", "kinetic"):
+    if subtitle_mode not in ("normal", "semantic", "progressive",
+                             "kinetic") + MOTION_MODES:
         subtitle_mode = "normal"
     lyric_colour = _ass_colour(subtitle_color)
     outline_colour = _ass_colour(outline_color) if outline_color else "&H78000000"
@@ -416,6 +519,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 continue
             c_end = min(c_end, eff_outro_start)
         if c_end - c_start < 0.08:
+            continue
+
+        if subtitle_mode in MOTION_MODES:
+            lines.extend(_motion_dialogues(
+                {**cue, "end": c_end}, mode=subtitle_mode,
+                ass_align=ass_align, pos_x=pos_x, pos_y=pos_y,
+                height=height, lowercase=lowercase,
+                primary_tag=_ass_colour_tag(subtitle_color),
+                highlight_tag=_ass_colour_tag(highlight_color),
+                fade_out_ms=fade_out_ms, max_chars=max_chars))
             continue
 
         if subtitle_mode in ("semantic", "progressive"):

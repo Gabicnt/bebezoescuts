@@ -990,6 +990,13 @@ function previewSubtitleHtml() {
   } else if (mode === "semantic") {
     shown = words.slice(0, maxW);
     html = shown.map((w, i) => i === shown.length - 1 ? `<span style="color:${hl}">${esc(w)}</span>` : esc(w)).join(" ");
+  } else if (mode.startsWith("motion-")) {
+    const unit = mode === "motion-letters" ? [...text] : words;
+    const cls = mode === "motion-lines" ? "motion-line"
+      : mode === "motion-elastic" ? "motion-elastic" : "motion-unit";
+    html = unit.map((w, i) =>
+      `<span class="${cls}" style="animation-delay:${(i * 0.09).toFixed(2)}s">${esc(w)}</span>`
+    ).join(mode === "motion-letters" ? "" : " ");
   } else if (mode === "progressive") {
     shown = words.slice(0, Math.min(words.length, maxW + 2));
     html = esc(shown.join(" "));
