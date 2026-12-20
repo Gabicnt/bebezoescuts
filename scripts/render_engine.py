@@ -220,15 +220,19 @@ def run_render_pipeline(
         anime_travel = float(params.get("anime_travel_pct", 75.0)) / 100.0
 
         if framing_mode == "anime_pan":
+            anime_frequency = str(params.get("anime_frequency", "always"))
             assign_anime_directions(
                 assignments,
                 direction_pool=anime_directions,
+                frequency=anime_frequency,
                 seed=int(params.get("seed", 0) or 0),
             )
-            sample_dirs = ", ".join(a["motion"]["label"] for a in assignments[:6])
+            sample_dirs = ", ".join(
+                (a["motion"]["label"] if a.get("motion") else "Parado") for a in assignments[:6]
+            )
             spd_desc = f"vel {anime_speed_pct:.0f}%" if anime_speed_pct is not None else f"desloc {anime_travel * 100:.0f}%"
             state.add_log(
-                f"Modo Anime ({anime_curve}, {spd_desc}, folga {anime_overscan:.2f}x): {sample_dirs}{'...' if len(assignments) > 6 else ''}"
+                f"Modo Anime ({anime_curve}, {spd_desc}, freq {anime_frequency}, folga {anime_overscan:.2f}x): {sample_dirs}{'...' if len(assignments) > 6 else ''}"
             )
 
         state.progress = 28.0

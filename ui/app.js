@@ -3,6 +3,7 @@ const $ = (id) => document.getElementById(id);
 let currentJobId = null;
 let evtSource = null;
 let presetsMeta = {};
+let userPresets = {};
 let selectedAlignment = 5;
 let animeRafId = null;
 let animePreviewDirIdx = 0;
@@ -102,11 +103,13 @@ async function loadLibrary() {
   }
 
   presetsMeta = data.presets || {};
+  userPresets = data.user_presets || {};
   const presetItems = Object.entries(presetsMeta).map(([value, cfg]) => ({
     value,
     label: cfg.label,
   }));
   setSelectOptions($("presetKey"), presetItems);
+  setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
   updateGreenPreview();
 
   setSelectOptions($("audioFile"), data.audios, data.audios.length ? null : "(nenhum audio em musicas\\)");
@@ -497,7 +500,128 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   $("btnProfileP2").onclick = () => applyProfile("p2");
   $("btnProfileP1").onclick = () => applyProfile("p1");
+function collectFormSettings() {
+  return {
+    preset_key: $("presetKey").value,
+    fps: Number($("fpsSelect").value),
+    framing_mode: $("framingMode").value,
+    anime_directions: $("animeDirections").value,
+    anime_frequency: $("animeFrequency").value,
+    anime_curve: $("animeCurve").value,
+    anime_overscan: Number($("animeOverscan").value),
+    anime_speed_pct: Number($("animeSpeedPct").value),
+    threads: Number($("threadsInput").value),
+    priority_mode: $("priorityMode").value,
+    seed: Number($("seedInput").value),
+    sync_mode: $("syncMode").value,
+    min_cut_dur: Number($("minCutDur").value),
+    max_cut_dur: Number($("maxCutDur").value),
+    transition_mode: $("transitionMode").value,
+    micro_bounce_ms: Number($("microBounceMs").value),
+    vignette_strength: Number($("vignetteStrength").value),
+    anti_dirty_cut: $("antiDirtyCut").checked,
+    margin_after_cut: Number($("marginAfterCut").value),
+    margin_before_cut: Number($("marginBeforeCut").value),
+    subtitle_font: $("subtitleFont").value,
+    subtitle_lowercase: $("subtitleLowercase").checked,
+    subtitle_size_pct: Number($("subtitleSizePct").value),
+    subtitle_scale_y: Number($("subtitleScaleY").value),
+    subtitle_pos_pct: Number($("subtitlePosPct").value),
+    subtitle_alignment: selectedAlignment,
+    subtitle_bounce_ms: Number($("subtitleBounceMs").value),
+    subtitle_fade_out_ms: Number($("subtitleFadeOutMs").value),
+    cta_mode: $("ctaMode").value,
+    cta_outro_trigger: $("ctaOutroTrigger").value,
+    cta_outro_dur: Number($("ctaOutroDur").value),
+    cta_text: $("ctaText").value,
+  };
+}
+
+function applyUserPreset(name) {
+  const s = userPresets[name];
+  if (!s) return;
+  if (s.preset_key) $("presetKey").value = s.preset_key;
+  if (s.fps) $("fpsSelect").value = String(s.fps);
+  if (s.framing_mode) $("framingMode").value = s.framing_mode;
+  if (s.anime_directions) $("animeDirections").value = s.anime_directions;
+  if (s.anime_frequency) $("animeFrequency").value = s.anime_frequency;
+  if (s.anime_curve) $("animeCurve").value = s.anime_curve;
+  if (s.anime_overscan != null) $("animeOverscan").value = s.anime_overscan;
+  if (s.anime_speed_pct != null) {
+    $("animeSpeedPct").value = s.anime_speed_pct;
+    updateAnimeSpeedUI();
+  }
+  if (s.threads != null) $("threadsInput").value = s.threads;
+  if (s.priority_mode) $("priorityMode").value = s.priority_mode;
+  if (s.seed != null) $("seedInput").value = s.seed;
+  if (s.sync_mode) $("syncMode").value = s.sync_mode;
+  if (s.min_cut_dur != null) $("minCutDur").value = s.min_cut_dur;
+  if (s.max_cut_dur != null) $("maxCutDur").value = s.max_cut_dur;
+  if (s.transition_mode) $("transitionMode").value = s.transition_mode;
+  if (s.micro_bounce_ms != null) $("microBounceMs").value = s.micro_bounce_ms;
+  if (s.vignette_strength != null) {
+    $("vignetteStrength").value = s.vignette_strength;
+    $("vigVal").textContent = Number(s.vignette_strength).toFixed(2);
+  }
+  if (s.anti_dirty_cut != null) $("antiDirtyCut").checked = Boolean(s.anti_dirty_cut);
+  if (s.margin_after_cut != null) $("marginAfterCut").value = s.margin_after_cut;
+  if (s.margin_before_cut != null) $("marginBeforeCut").value = s.margin_before_cut;
+  if (s.subtitle_font) $("subtitleFont").value = s.subtitle_font;
+  if (s.subtitle_lowercase != null) $("subtitleLowercase").checked = Boolean(s.subtitle_lowercase);
+  if (s.subtitle_size_pct != null) $("subtitleSizePct").value = s.subtitle_size_pct;
+  if (s.subtitle_scale_y != null) {
+    $("subtitleScaleY").value = s.subtitle_scale_y;
+    $("scaleYVal").textContent = Number(s.subtitle_scale_y).toFixed(2);
+  }
+  if (s.subtitle_pos_pct != null) $("subtitlePosPct").value = s.subtitle_pos_pct;
+  if (s.subtitle_alignment != null) setSubtitleAlignment(s.subtitle_alignment);
+  if (s.subtitle_bounce_ms != null) $("subtitleBounceMs").value = s.subtitle_bounce_ms;
+  if (s.subtitle_fade_out_ms != null) $("subtitleFadeOutMs").value = s.subtitle_fade_out_ms;
+  if (s.cta_mode) $("ctaMode").value = s.cta_mode;
+  if (s.cta_outro_trigger) $("ctaOutroTrigger").value = s.cta_outro_trigger;
+  if (s.cta_outro_dur != null) $("ctaOutroDur").value = s.cta_outro_dur;
+  if (s.cta_text != null) $("ctaText").value = s.cta_text;
+  toggleAnimePanel();
+  updateGreenPreview();
+}
+
   $("btnProfileAnime").onclick = () => applyProfile("anime");
+  $("userPresetSelect").addEventListener("change", (e) => {
+    if (e.target.value) applyUserPreset(e.target.value);
+  });
+  $("btnSavePreset").onclick = async () => {
+    const suggested = $("projectName").value.trim() || "meu_preset";
+    const name = window.prompt("Nome do preset:", suggested);
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    const res = await fetch("/api/user-presets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: clean, settings: collectFormSettings() }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      userPresets = data.user_presets || {};
+      setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
+      $("userPresetSelect").value = clean;
+      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo em E:\\BebezaoCUTS\\presets.json.`;
+    }
+  };
+  $("btnDeletePreset").onclick = async () => {
+    const name = $("userPresetSelect").value;
+    if (!name) return;
+    const res = await fetch("/api/user-presets/delete", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      userPresets = data.user_presets || {};
+      setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
+      $("logBox").textContent += `\n[OK] Preset "${name}" removido.`;
+    }
+  };
   $("framingMode").addEventListener("change", toggleAnimePanel);
   $("animeSpeedPct").addEventListener("input", updateAnimeSpeedUI);
   document.querySelectorAll(".btn-speed-chip").forEach((btn) => {
@@ -537,6 +661,7 @@ document.addEventListener("DOMContentLoaded", () => {
       fps: Number($("fpsSelect").value),
       framing_mode: $("framingMode").value,
       anime_directions: $("animeDirections").value,
+      anime_frequency: $("animeFrequency").value,
       anime_curve: $("animeCurve").value,
       anime_overscan: Number($("animeOverscan").value),
       anime_speed_pct: Number($("animeSpeedPct").value),

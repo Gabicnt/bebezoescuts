@@ -443,6 +443,20 @@ input[type="range"] {
   border-color: rgba(167, 139, 250, 0.85);
 }
 
+.user-presets-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.user-presets-bar select {
+  width: auto;
+  min-width: 170px;
+  padding: 5px 9px;
+  font-size: 0.8rem;
+}
+
 .anime-panel {
   margin-top: 14px;
   padding: 14px 16px;

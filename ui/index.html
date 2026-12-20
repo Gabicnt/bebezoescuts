@@ -30,6 +30,11 @@
         <button type="button" id="btnProfileP2" class="btn btn-pill">Estilo Projeto 2 (4:5 Minimalista)</button>
         <button type="button" id="btnProfileP1" class="btn btn-pill">Estilo Projeto 1 (9:16 Turbo + CTA)</button>
         <button type="button" id="btnProfileAnime" class="btn btn-pill btn-pill-anime">Modo Anime (Beat + Movimento A&rarr;B)</button>
+        <div class="user-presets-bar">
+          <select id="userPresetSelect" title="Meus presets salvos"></select>
+          <button type="button" id="btnSavePreset" class="btn btn-mini">Salvar Preset</button>
+          <button type="button" id="btnDeletePreset" class="btn btn-mini" title="Excluir preset selecionado">Excluir</button>
+        </div>
       </div>
 
       <form id="renderForm" class="steps-stack">
@@ -148,6 +153,16 @@
                       <option value="all">Todas (Esq/Dir, Cima/Baixo, Diagonais)</option>
                       <option value="cardinal">Cardeais (Esq/Dir, Cima/Baixo)</option>
                       <option value="horizontal">So Horizontais (Esq&harr;Dir alternando)</option>
+                      <option value="vertical">So Verticais (Cima&harr;Baixo alternando)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="animeFrequency">Frequencia nos cortes</label>
+                    <select id="animeFrequency">
+                      <option value="always">Sempre (em todos os cortes)</option>
+                      <option value="alternating">Alternado (1 sim, 1 parado)</option>
+                      <option value="random_50">Aleatorio (~50% dos cortes)</option>
+                      <option value="random_30">Sutil (~30% dos cortes)</option>
                     </select>
                   </div>
                   <div class="field">

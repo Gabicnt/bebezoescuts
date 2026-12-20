@@ -67,6 +67,25 @@ def _notify_job(job_id: str) -> None:
             cond.notify_all()
 
 
+def _user_presets_path() -> Path:
+    return DIRS["base"] / "presets.json"
+
+
+def _load_user_presets() -> dict[str, Any]:
+    p = _user_presets_path()
+    if not p.exists():
+        return {}
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def _save_user_presets(data: dict[str, Any]) -> None:
+    _user_presets_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
 class StudioHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -173,6 +192,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "cpu_count": CPU_COUNT,
                     "default_threads": DEFAULT_THREADS,
                     "presets": QUALITY_PRESETS,
+                    "user_presets": _load_user_presets(),
                     "audios": _list_files(DIRS["musicas"], AUDIO_EXTENSIONS),
                     "srts": _list_files(DIRS["musicas"], SUBTITLE_EXTENSIONS),
                     "raw_videos": _list_files(DIRS["brutos"], VIDEO_EXTENSIONS),
@@ -315,6 +335,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                             item.unlink(missing_ok=True)
             cleanup_temp_dir()
             self._send_json({"ok": True})
+            return
+
+        if path == "/api/user-presets":
+            try:
+                body = self._read_json_body()
+            except json.JSONDecodeError:
+                self._send_json({"error": "JSON invalido"}, status=400)
+                return
+            name = str(body.get("name") or "").strip()
+            settings = body.get("settings")
+            if not name or not isinstance(settings, dict):
+                self._send_json({"error": "Informe nome e configuracoes do preset"}, status=400)
+                return
+            all_presets = _load_user_presets()
+            all_presets[name] = settings
+            _save_user_presets(all_presets)
+            self._send_json({"ok": True, "user_presets": all_presets})
+            return
+
+        if path == "/api/user-presets/delete":
+            try:
+                body = self._read_json_body()
+            except json.JSONDecodeError:
+                self._send_json({"error": "JSON invalido"}, status=400)
+                return
+            name = str(body.get("name") or "").strip()
+            all_presets = _load_user_presets()
+            if name in all_presets:
+                del all_presets[name]
+                _save_user_presets(all_presets)
+            self._send_json({"ok": True, "user_presets": all_presets})
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)
