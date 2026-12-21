@@ -5,7 +5,10 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Android: BEBEZAO_DATA_DIR aponta p/ o filesDir do app (gravável);
+# desktop segue a raiz do projeto.
+BASE_DIR = Path(os.environ.get("BEBEZAO_DATA_DIR")
+                or Path(__file__).resolve().parent.parent)
 
 DIRS = {
     "base": BASE_DIR,

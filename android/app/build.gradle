@@ -1,0 +1,62 @@
+plugins {
+    id 'com.android.application'
+    id 'com.chaquo.python'
+}
+
+android {
+    // Mesmo applicationId do Bebezão antigo: instala por cima da v1.4.
+    namespace 'com.bugsappetit.bebezaocuts'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.bugsappetit.bebezaocuts'
+        minSdk 24
+        targetSdk 35
+        versionCode 6
+        versionName '1.5'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+
+    packaging {
+        jniLibs { useLegacyPackaging true }
+    }
+    // Assinatura ESTÁVEL (mesma chave do Bebezão antigo): sem isto cada
+    // máquina/runner gera chave debug nova e o Android recusa atualizar.
+    // A chave vem dos secrets do GitHub Actions (env abaixo); build local
+    // sem as envs cai na chave debug normal.
+    signingConfigs {
+        stable {
+            def ksFile = System.getenv('BEBEZAO_KEYSTORE_FILE')
+            if (ksFile) {
+                storeFile file(ksFile)
+                storeType 'PKCS12'
+                storePassword System.getenv('BEBEZAO_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('BEBEZAO_KEY_ALIAS')
+                keyPassword System.getenv('BEBEZAO_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (System.getenv('BEBEZAO_KEYSTORE_FILE')) {
+                signingConfig signingConfigs.stable
+            }
+        }
+        release { minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version '3.12'
+        pip {
+            // O fork é Python stdlib puro; só o import do YouTube usa
+            // yt-dlp (puro Python). Whisper/YOLO seguem opcionais fora.
+            install 'yt-dlp==2025.9.26'
+        }
+    }
+}

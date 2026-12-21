@@ -24,3 +24,11 @@ __pycache__/
 Thumbs.db
 desktop.ini
 .DS_Store
+
+# Android: cópia gerada do app + build + ffmpeg baixado
+android/app/src/main/python/bebezao/
+android/app/src/main/jniLibs/
+android/app/build/
+android/build/
+android/.gradle/
+*.apk

@@ -28,9 +28,9 @@ def get_creation_flags(priority_mode: str = "below_normal") -> int:
 
 
 def resolve_ffmpeg_binaries() -> tuple[str, str]:
-    """Localiza executaveis ffmpeg e ffprobe no PATH."""
-    ffmpeg = shutil.which("ffmpeg") or "ffmpeg"
-    ffprobe = shutil.which("ffprobe") or "ffprobe"
+    """Localiza ffmpeg/ffprobe: env (Android/APK) primeiro, depois PATH."""
+    ffmpeg = os.environ.get("FFMPEG_BIN") or shutil.which("ffmpeg") or "ffmpeg"
+    ffprobe = os.environ.get("FFPROBE_BIN") or shutil.which("ffprobe") or "ffprobe"
     return ffmpeg, ffprobe
 
 

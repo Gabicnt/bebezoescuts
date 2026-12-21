@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -452,7 +455,12 @@ def youtube_import(kind: str, url: str, dest_dir: Path | str,
     else:
         raise ValueError("Tipo de importação inválido: use 'audio' ou 'video'.")
     exe = shutil.which("yt-dlp")
-    if not exe:
+    if exe:
+        base_cmd = [exe]
+    elif importlib.util.find_spec("yt_dlp") is not None:
+        # Android/Chaquopy: yt-dlp vem como módulo pip, sem executável.
+        base_cmd = [sys.executable, "-m", "yt_dlp"]
+    else:
         raise RuntimeError(
             "yt-dlp não está instalado — instale com 'pip install yt-dlp' "
             "(ou baixe o executável) e tente de novo.")
@@ -460,7 +468,7 @@ def youtube_import(kind: str, url: str, dest_dir: Path | str,
     dest.mkdir(parents=True, exist_ok=True)
     before = {p.name for p in dest.iterdir() if p.is_file()}
 
-    cmd = [exe, "--no-playlist", "--newline", "--no-warnings",
+    cmd = base_cmd + ["--no-playlist", "--newline", "--no-warnings",
            "--match-filter", f"duration <= {MAX_YOUTUBE_SECONDS}",
            "--max-filesize", "2G",
            "-o", str(dest / "%(title).80s-%(id)s.%(ext)s")]
@@ -469,6 +477,8 @@ def youtube_import(kind: str, url: str, dest_dir: Path | str,
     else:
         cmd += ["-f", "bv*[height<=720]+ba/b[height<=720]",
                 "--merge-output-format", "mp4"]
+    if os.environ.get("FFMPEG_BIN"):
+        cmd += ["--ffmpeg-location", os.environ["FFMPEG_BIN"]]
     cmd.append(clean_url)
 
     tail: list[str] = []
