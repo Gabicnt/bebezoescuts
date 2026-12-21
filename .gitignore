@@ -32,3 +32,10 @@ android/app/build/
 android/build/
 android/.gradle/
 *.apk
+
+# Executaveis (PyInstaller): build, ffmpeg baixado e dados locais
+bin/
+dist/
+build/
+bebezao-cuts-dados/
+*.exe

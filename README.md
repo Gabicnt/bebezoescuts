@@ -6,8 +6,13 @@ Cuts (Bugs-Appettit) portados para este fork — este é o Bebezão principal.
 
 ## Rodar
 
-- Windows: `abrir-ui.bat` (pasta contida, ex. `E:\BebezaoCUTS`)
-- Linux/macOS: `./run.sh` (precisa `python3` e `ffmpeg`/`ffprobe` no PATH)
+- **Release pronta** (sem instalar nada): baixe na aba Releases do
+  GitHub — `bebezao-cuts-windows-x64.exe`, `bebezao-cuts-linux-x64`
+  (`chmod +x` antes) ou `bebezao-cuts-android-arm64.apk`. No desktop,
+  clique duplo abre a interface no navegador e os dados ficam em
+  `bebezao-cuts-dados/` ao lado do executável.
+- Código-fonte, Windows: `abrir-ui.bat` (pasta contida, ex. `E:\BebezaoCUTS`)
+- Código-fonte, Linux/macOS: `./run.sh` (precisa `python3` e `ffmpeg`/`ffprobe` no PATH)
 
 Abre em `http://127.0.0.1:8765`. Pastas: `musicas/` (áudio + .srt),
 `brutos/` (vídeos/fotos de fundo), `assets/` (capas + fontes),
@@ -48,7 +53,8 @@ O fork também roda no celular: Chaquopy embute o Python, o `server.py`
 sobe em `127.0.0.1:8765` dentro do app e a interface abre na WebView —
 mesmo código do desktop, dados no filesDir do app, ffmpeg/ffprobe
 arm64 dentro do APK. Build pelo GitHub Actions
-(`.github/workflows/build-android.yml`, manual ou tag `v*`), com a
+(`.github/workflows/release.yml`, manual ou tag `v*` — a tag publica
+a Release com APK + .exe + executável Linux), com a
 assinatura estável dos secrets `BEBEZAO_*` — mesmo `applicationId` e
 chave do Bebezão antigo, instala por cima. Local: `python
 packaging/prepare_android.py` + ffmpeg arm64 em

@@ -1,0 +1,214 @@
+name: Release (Linux, Windows, Android)
+
+# Gera o Bebezão Cuts pronto p/ usar, sem instalar Python/ffmpeg:
+#   Linux   -> bebezao-cuts-linux-x64        (executável único)
+#   Windows -> bebezao-cuts-windows-x64.exe  (executável único)
+#   Android -> bebezao-cuts-android-arm64.apk (assinatura estável,
+#              instala por cima das versões anteriores)
+# Rode na mão (Actions > Run workflow) p/ baixar os artifacts, ou
+# empurre uma tag vX.Y.Z p/ publicar os três numa Release.
+# Desktop leva Python stdlib + yt-dlp + ffmpeg embutidos; Whisper/
+# YOLO seguem opcionais via código-fonte. Android leva ffmpeg arm64
+# dentro do APK e a chave estável dos secrets BEBEZAO_*.
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux x64
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Baixar ffmpeg estático (embutido no executável)
+        run: |
+          mkdir -p bin
+          ok=""
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz -o /tmp/ffmpeg.tar.xz || true
+            if xz -t /tmp/ffmpeg.tar.xz 2>/dev/null; then ok=1; break; fi
+            echo "tentativa $i: arquivo inválido, de novo…"; sleep 5
+          done
+          if [ -n "$ok" ]; then
+            tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+            cp /tmp/ffmpeg-*-amd64-static/ffmpeg /tmp/ffmpeg-*-amd64-static/ffprobe bin/
+          else
+            echo "johnvansickle fora do ar, usando BtbN"
+            curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz -o /tmp/ffmpeg.tar.xz
+            xz -t /tmp/ffmpeg.tar.xz
+            tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+            cp /tmp/ffmpeg-*/bin/ffmpeg /tmp/ffmpeg-*/bin/ffprobe bin/
+          fi
+          chmod +x bin/ffmpeg bin/ffprobe
+          ./bin/ffmpeg -version | head -1
+      - name: Instalar PyInstaller e yt-dlp
+        run: pip install pyinstaller yt-dlp
+      - name: Build do executável
+        run: pyinstaller packaging/bebezao-cuts.spec
+      - name: Smoke test (sobe, /api/health e UI respondem)
+        run: |
+          ./dist/bebezao-cuts --no-browser --port 8019 &
+          pid=$!
+          trap "kill $pid" EXIT
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8019/api/health && break || sleep 1; done
+          curl -fs http://127.0.0.1:8019/api/health | tee /tmp/health.json
+          grep -q '"ok": true' /tmp/health.json
+          curl -fs http://127.0.0.1:8019/ | grep -qi 'bebezao\|bebezão'
+          test -d dist/bebezao-cuts-dados/ui
+          mv dist/bebezao-cuts bebezao-cuts-linux-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bebezao-cuts-linux-x64
+          path: bebezao-cuts-linux-x64
+
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Baixar ffmpeg (gyan.dev essentials, embutido no .exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force bin | Out-Null
+          Invoke-WebRequest https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-extract
+          $bin = Get-ChildItem ffmpeg-extract -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          Copy-Item (Join-Path $bin.DirectoryName 'ffmpeg.exe') bin/
+          Copy-Item (Join-Path $bin.DirectoryName 'ffprobe.exe') bin/
+          .\bin\ffmpeg.exe -version | Select-Object -First 1
+      - name: Instalar PyInstaller e yt-dlp
+        run: pip install pyinstaller yt-dlp
+      - name: Build do executável
+        run: pyinstaller packaging/bebezao-cuts.spec
+      - name: Smoke test (sobe, /api/health e UI respondem)
+        shell: pwsh
+        run: |
+          $p = Start-Process .\dist\bebezao-cuts.exe -ArgumentList '--no-browser','--port','8019' -PassThru
+          $health = $null
+          foreach ($i in 1..30) {
+            try { $health = Invoke-RestMethod http://127.0.0.1:8019/api/health; break }
+            catch { Start-Sleep 1 }
+          }
+          $uiOk = $false
+          if ($health -and $health.ok) {
+            try { $uiOk = (Invoke-WebRequest http://127.0.0.1:8019/ -UseBasicParsing).StatusCode -eq 200 } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          if (-not $health -or -not $health.ok) { throw 'executável não respondeu /api/health' }
+          if (-not $uiOk) { throw 'UI não respondeu na raiz' }
+          Copy-Item dist\bebezao-cuts.exe bebezao-cuts-windows-x64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bebezao-cuts-windows-x64
+          path: bebezao-cuts-windows-x64.exe
+
+  android:
+    name: Android arm64 (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Copiar o app p/ dentro do projeto Android
+        run: python packaging/prepare_android.py
+      - name: Baixar ffmpeg estático arm64 (vai dentro do APK)
+        run: |
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          ok=""
+          for i in 1 2 3; do
+            curl -fsSL --retry 3 https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-arm64-static.tar.xz -o /tmp/ffmpeg.tar.xz || true
+            if xz -t /tmp/ffmpeg.tar.xz 2>/dev/null; then ok=1; break; fi
+            echo "tentativa $i: arquivo inválido, de novo…"; sleep 5
+          done
+          if [ -n "$ok" ]; then
+            tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+            cp /tmp/ffmpeg-*-arm64-static/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+            cp /tmp/ffmpeg-*-arm64-static/ffprobe android/app/src/main/jniLibs/arm64-v8a/libffprobe.so
+          else
+            echo "johnvansickle fora do ar, usando BtbN"
+            curl -fsSL --retry 3 https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linuxarm64-gpl.tar.xz -o /tmp/ffmpeg.tar.xz
+            xz -t /tmp/ffmpeg.tar.xz
+            tar -xJf /tmp/ffmpeg.tar.xz -C /tmp
+            cp /tmp/ffmpeg-*/bin/ffmpeg android/app/src/main/jniLibs/arm64-v8a/libffmpeg.so
+            cp /tmp/ffmpeg-*/bin/ffprobe android/app/src/main/jniLibs/arm64-v8a/libffprobe.so
+          fi
+          ls -la android/app/src/main/jniLibs/arm64-v8a/
+      - name: Chave de assinatura estável (secrets)
+        env:
+          BEBEZAO_KEYSTORE_BASE64: ${{ secrets.BEBEZAO_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$BEBEZAO_KEYSTORE_BASE64" ]; then
+            echo "::error::secret BEBEZAO_KEYSTORE_BASE64 ausente — APK sairia com assinatura instável"
+            exit 1
+          fi
+          echo "$BEBEZAO_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/bebezao-cuts.p12"
+      - name: Build do APK (assinatura estável, instalável direto)
+        working-directory: android
+        env:
+          BEBEZAO_KEYSTORE_FILE: ${{ runner.temp }}/bebezao-cuts.p12
+          BEBEZAO_KEYSTORE_PASSWORD: ${{ secrets.BEBEZAO_KEYSTORE_PASSWORD }}
+          BEBEZAO_KEY_ALIAS: ${{ secrets.BEBEZAO_KEY_ALIAS }}
+          BEBEZAO_KEY_PASSWORD: ${{ secrets.BEBEZAO_KEY_PASSWORD }}
+        run: |
+          gradle wrapper --gradle-version 8.9
+          ./gradlew assembleDebug --stacktrace
+          cp app/build/outputs/apk/debug/app-debug.apk ../bebezao-cuts-android-arm64.apk
+      - name: Conferir assinatura do APK
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs bebezao-cuts-android-arm64.apk | grep -i "SHA-256 digest"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bebezao-cuts-android-arm64
+          path: bebezao-cuts-android-arm64.apk
+
+  release:
+    name: Publicar Release (só em tag)
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows, android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Conferir os três arquivos
+        run: |
+          ls -la artifacts/
+          test -f artifacts/bebezao-cuts-linux-x64
+          test -f artifacts/bebezao-cuts-windows-x64.exe
+          test -f artifacts/bebezao-cuts-android-arm64.apk
+          cd artifacts && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          body: |
+            Bebezão Cuts (fork do Açoguibo) — executáveis prontos, sem instalar Python/ffmpeg.
+
+            - **Windows**: `bebezao-cuts-windows-x64.exe` — clique duplo, abre no navegador.
+            - **Linux**: `bebezao-cuts-linux-x64` — `chmod +x` e rode, abre no navegador.
+            - **Android**: `bebezao-cuts-android-arm64.apk` — assinatura estável, instala por cima das versões anteriores.
+
+            No desktop os dados ficam em `bebezao-cuts-dados/` ao lado do executável.
+            Whisper (sincronizar letra) e YOLO (centro na pessoa) seguem opcionais via código-fonte.
