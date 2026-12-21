@@ -198,7 +198,9 @@ def _apply_style_preset(params: dict[str, Any], log: Callable[[str], None]) -> d
         _default("max_words_chunk", style.get("max_words_per_chunk"))
         if style.get("scale_y"):
             _default("subtitle_scale_y", float(style["scale_y"]) / 100.0)
-        if style.get("kinetic"):
+        if str(style.get("subtitle_mode") or "").lower() in ("none", "off", "sem_legenda"):
+            _default("subtitle_mode", "none")
+        elif style.get("kinetic"):
             _default("subtitle_mode", "kinetic")
         elif style.get("semantic_highlight"):
             _default("subtitle_mode", "semantic")
@@ -431,6 +433,16 @@ def run_render_pipeline(
                 for c in inline_subs if isinstance(c, dict) and str(c.get("text", "")).strip()
             ]
             srt_cues = [c for c in srt_cues if c["end"] > c["start"] and c["start"] < target_duration]
+        subtitle_mode = str(
+            params.get("subtitle_mode") or ("kinetic" if effects.get("kinetic_lyric") else "normal")
+        ).lower()
+        if subtitle_mode in ("none", "off", "sem_legenda"):
+            # Sem legenda (ex. Yabujin): ignora .srt/letra inline e corta
+            # só no beat, sem frase guiando corte nem texto no .ass.
+            if srt_cues:
+                state.add_log(f"Sem legenda: {len(srt_cues)} frases ignoradas (modo none).")
+            srt_cues = []
+            subtitle_mode = "none"
         state.add_log(f"Legendas carregadas no trecho: {len(srt_cues)} frases")
 
         sync_mode = str(params.get("sync_mode", "srt"))
@@ -698,9 +710,6 @@ def run_render_pipeline(
                 outro_start = round(max(0.0, target_duration - cta_outro_dur), 3)
 
         ass_path = job_temp_dir / "subs.ass"
-        subtitle_mode = str(
-            params.get("subtitle_mode") or ("kinetic" if effects.get("kinetic_lyric") else "normal")
-        )
         subtitle_kwargs, sub_unsupported = _supported_kwargs(
             generate_ass_file,
             {

@@ -981,6 +981,7 @@ function previewSubtitleHtml() {
   let text = livePreviewLine || "sua legenda aqui";
   if ($("subtitleLowercase")?.checked) text = text.toLowerCase();
   const mode = $("subtitleMode")?.value || "normal";
+  if (mode === "none") return "";
   const words = text.split(/\s+/).filter(Boolean);
   const maxW = Math.max(1, num("maxWordsChunk", 4));
   const esc = (t) => t.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
