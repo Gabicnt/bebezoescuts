@@ -3,6 +3,8 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
+        // Plugin do Chaquopy (Python embutido) mora no Maven deles.
+        maven { url 'https://chaquo.com/maven' }
     }
 }
 dependencyResolutionManagement {
@@ -10,6 +12,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://chaquo.com/maven' }
     }
 }
 rootProject.name = "BebezaoCuts"
