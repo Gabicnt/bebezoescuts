@@ -9,6 +9,10 @@ assets/*
 !assets/.gitkeep
 cache/*
 !cache/.gitkeep
+exclusions/*
+!exclusions/.gitkeep
+presets/*
+!presets/.gitkeep
 temp/*
 !temp/.gitkeep
 

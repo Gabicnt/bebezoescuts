@@ -127,7 +127,7 @@ def generate_ass_file(
     margin_v = 0 if ass_align in (4, 5, 6) else max(10, int(round(height * (eff_pos_pct / 100.0))))
     outline_px = round(max(1.0, width * 0.0028), 2)
     shadow_px = round(max(1.5, width * 0.0048), 2)
-    scale_y_pct = max(70, min(180, int(round(scale_y * 100))))
+    scale_y_pct = max(70, min(400, int(round(scale_y * 100))))
 
     title_px = max(15, int(round(width * 0.052)))
     artist_px = max(12, int(round(width * 0.038)))
@@ -165,7 +165,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     t1 = max(25, int(round(bounce_ms * 0.55)))
     t2 = max(t1 + 25, bounce_ms)
     sy_low = max(60, int(round(scale_y_pct * 0.86)))
-    sy_high = min(220, int(round(scale_y_pct * 1.07)))
+    sy_high = min(450, int(round(scale_y_pct * 1.07)))
 
     # Coordenadas exatas de ancora ASS para garantir alinhamento pixel-a-pixel (ex.: 5 = centro absoluto)
     if ass_align in (1, 4, 7):

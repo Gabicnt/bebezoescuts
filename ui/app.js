@@ -8,6 +8,21 @@ let selectedAlignment = 5;
 let animeRafId = null;
 let animePreviewDirIdx = 0;
 
+// Estado do Editor de Cortes (estilo TikTok Studio)
+let exState = {
+  video: "",
+  duration: 0,
+  fps: 24,
+  totalFrames: 1,
+  ranges: [],
+  dragging: false,
+  movedDuringDrag: false,
+  dragStartX: 0,
+  dragStartFrame: 0,
+  dragCurFrame: 0,
+  markInFrame: null,
+};
+
 const ANIME_PREVIEW_DIRS = [
   { label: "Esq → Dir", ax: -1, ay: 0, bx: 1, by: 0 },
   { label: "Dir → Esq", ax: 1, ay: 0, bx: -1, by: 0 },
@@ -27,6 +42,21 @@ const ALIGN_POS_MAP = {
   3: { xPct: 92, yMode: "bot", tx: -100, ty: -100, text: "right" },
 };
 
+// ================= ABAS / CATEGORIAS =================
+function switchCategoryTab(tabName) {
+  document.querySelectorAll(".cat-pill").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tab === tabName);
+  });
+  document.querySelectorAll(".tab-pane").forEach((pane) => {
+    pane.hidden = pane.dataset.pane !== tabName;
+  });
+  if (tabName === "formato") toggleAnimePanel();
+  if (tabName === "editor" && !exState.video && $("exVideoSelect").value) {
+    openExclusionTimeline($("exVideoSelect").value);
+  }
+}
+
+// ================= PREVIEW VERDE LEGENDA =================
 function updateGreenPreview() {
   const box = $("subGreenPreview");
   const sample = $("subPreviewSample");
@@ -48,7 +78,7 @@ function updateGreenPreview() {
   else if (pos.yMode === "bot") topPct = 100 - posPct;
 
   $("subtitlePosPct").disabled = isMiddleRow;
-  $("posNote").textContent = isMiddleRow ? "(centro vertical exato)" : "(distancia da borda)";
+  $("posNote").textContent = isMiddleRow ? "(centro vertical exato)" : "(distância da borda)";
 
   const fontChoice = $("subtitleFont").value || "Comic Sans MS";
   sample.style.fontFamily = fontChoice.endsWith(".ttf") || fontChoice.endsWith(".otf")
@@ -93,6 +123,7 @@ function setSelectOptions(selectEl, items, emptyLabel = null) {
   }
 }
 
+// ================= BIBLIOTECA =================
 async function loadLibrary() {
   const res = await fetch("/api/library");
   const data = await res.json();
@@ -104,6 +135,8 @@ async function loadLibrary() {
 
   presetsMeta = data.presets || {};
   userPresets = data.user_presets || {};
+  const exCounts = data.exclusions_counts || {};
+
   const presetItems = Object.entries(presetsMeta).map(([value, cfg]) => ({
     value,
     label: cfg.label,
@@ -112,25 +145,25 @@ async function loadLibrary() {
   setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
   updateGreenPreview();
 
-  setSelectOptions($("audioFile"), data.audios, data.audios.length ? null : "(nenhum audio em musicas\\)");
+  setSelectOptions($("audioFile"), data.audios, data.audios.length ? null : "(nenhum áudio em musicas\\)");
   setSelectOptions($("srtFile"), data.srts, "(sem legenda .srt)");
-  setSelectOptions($("kickFile"), data.audios, "(usar audio principal como guia)");
+  setSelectOptions($("kickFile"), data.audios, "(usar áudio principal como guia)");
   setSelectOptions($("coverFile"), data.covers, "(sem imagem de capa)");
+  setSelectOptions($("exVideoSelect"), data.raw_videos, data.raw_videos.length ? null : "(nenhum vídeo em brutos\\)");
 
   const fontItems = [
-    { value: "Comic Sans MS", label: "Comic Sans MS (Padrao Projeto 2)" },
+    { value: "Comic Sans MS", label: "Comic Sans MS (Padrão Projeto 2)" },
     { value: "Arial", label: "Arial" },
     { value: "Trebuchet MS", label: "Trebuchet MS" },
     ...data.fonts.map((f) => ({ value: f, label: `${f} (assets\\)` })),
   ];
   setSelectOptions($("subtitleFont"), fontItems);
 
-  // Videos brutos (checkboxes)
   const rawList = $("rawVideosList");
   const prevChecked = new Set([...rawList.querySelectorAll("input:checked")].map((i) => i.value));
   rawList.innerHTML = "";
   if (!data.raw_videos.length) {
-    rawList.innerHTML = '<span class="muted">Coloque videos em E:\\BebezaoCUTS\\brutos\\ ou envie acima.</span>';
+    rawList.innerHTML = '<span class="muted">Coloque vídeos em E:\\BebezaoCUTS\\brutos\\ ou envie acima.</span>';
   } else {
     for (const v of data.raw_videos) {
       const lbl = document.createElement("label");
@@ -141,11 +174,25 @@ async function loadLibrary() {
       if (prevChecked.has(v)) cb.checked = true;
       lbl.appendChild(cb);
       lbl.appendChild(document.createTextNode(v));
+
+      const cnt = exCounts[v] || 0;
+      const cutBtn = document.createElement("button");
+      cutBtn.type = "button";
+      cutBtn.className = "chip-cut-btn";
+      cutBtn.title = "Abrir no Editor de Cortes";
+      cutBtn.textContent = cnt > 0 ? `✂ ${cnt}` : "✂";
+      cutBtn.onclick = (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        $("exVideoSelect").value = v;
+        switchCategoryTab("editor");
+        openExclusionTimeline(v);
+      };
+      lbl.appendChild(cutBtn);
       rawList.appendChild(lbl);
     }
   }
 
-  // Renders recentes
   const ul = $("recentRenders");
   ul.innerHTML = "";
   if (!data.renders.length) {
@@ -184,12 +231,13 @@ async function uploadFiles(inputEl) {
   $("jobStage").textContent = "Arquivos atualizados.";
 }
 
+// ================= MODO ANIME DISPLAY =================
 function getAnimeSpeedLabel(pct) {
   if (pct <= 0) return "Sem movimento";
   if (pct <= 30) return "Lento / suave";
   if (pct <= 60) return "Equilibrado";
-  if (pct <= 84) return "Rapido";
-  return "Muito rapido";
+  if (pct <= 84) return "Rápido";
+  return "Muito rápido";
 }
 
 function computeAnimePreviewParams(overscan, speedPct) {
@@ -214,7 +262,8 @@ function updateAnimeSpeedUI() {
 
 function drawAnimeMotionFrame(nowMs) {
   const panel = $("animeMotionPanel");
-  if (!panel || panel.hidden) {
+  const formatPane = document.querySelector('.tab-pane[data-pane="formato"]');
+  if (!panel || panel.hidden || (formatPane && formatPane.hidden)) {
     animeRafId = null;
     return;
   }
@@ -230,11 +279,10 @@ function drawAnimeMotionFrame(nowMs) {
   const dir = ANIME_PREVIEW_DIRS[animePreviewDirIdx % ANIME_PREVIEW_DIRS.length];
   const { effOverscan, travelX, travelY } = computeAnimePreviewParams(overscan, pct);
 
-  // Ciclo visual proporcional a velocidade (0% parado; 100% ciclo mais curto e amplo)
   const cycleSec = pct <= 0 ? 2.0 : Math.max(0.75, 2.5 - (pct / 100) * 1.65);
   const holdSec = 0.28;
   const totalSec = cycleSec + holdSec * 2;
-  const tCycle = ((nowMs / 1000) % totalSec);
+  const tCycle = (nowMs / 1000) % totalSec;
 
   let rawP = 0;
   let phaseLabel = "Ponto A (inicial)";
@@ -259,25 +307,12 @@ function drawAnimeMotionFrame(nowMs) {
   }
 
   $("animePhaseBadge").textContent = phaseLabel;
-  $("animeTravelSummary").textContent = pct <= 0
-    ? "Sem deslocamento"
-    : `Folga ${effOverscan.toFixed(2)}x • ${dir.label}`;
+  $("animeTravelSummary").textContent = pct <= 0 ? "Sem deslocamento" : `Folga ${effOverscan.toFixed(2)}x • ${dir.label}`;
 
   ctx.clearRect(0, 0, W, H);
-
-  // Fundo sutil de grade
   ctx.fillStyle = "#0c111b";
   ctx.fillRect(0, 0, W, H);
-  ctx.strokeStyle = "rgba(255,255,255,0.04)";
-  ctx.lineWidth = 1;
-  for (let gx = 20; gx < W; gx += 20) {
-    ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, H); ctx.stroke();
-  }
-  for (let gy = 20; gy < H; gy += 20) {
-    ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
-  }
 
-  // Moldura tracejada vermelha = quadro inteiro 16:9 com overscan (igual ao desenho do usuario)
   const padX = 16;
   const padY = 18;
   const srcW = W - padX * 2;
@@ -290,28 +325,22 @@ function drawAnimeMotionFrame(nowMs) {
   ctx.strokeRect(padX, padY, srcW, srcH);
   ctx.restore();
 
-  // Dimensao da janela verde (4:5 ou 9:16 dentro da moldura)
   const presetCfg = presetsMeta[$("presetKey").value];
   const dstAspect = presetCfg && presetCfg.aspect === "9:16" ? 9 / 16 : 4 / 5;
   const cropH = srcH / effOverscan;
   const cropW = Math.min(srcW * 0.85, cropH * dstAspect);
-
   const availX = Math.max(0, srcW - cropW);
   const availY = Math.max(0, srcH - cropH);
 
-  const posFor = (u) => {
-    const cxNorm = dir.ax + (dir.bx - dir.ax) * u;
-    const cyNorm = dir.ay + (dir.by - dir.ay) * u;
-    const x = padX + (availX / 2) * (1 + travelX * cxNorm);
-    const y = padY + (availY / 2) * (1 + travelY * cyNorm);
-    return { x, y };
-  };
+  const posFor = (u) => ({
+    x: padX + (availX / 2) * (1 + travelX * (dir.ax + (dir.bx - dir.ax) * u)),
+    y: padY + (availY / 2) * (1 + travelY * (dir.ay + (dir.by - dir.ay) * u)),
+  });
 
   const pA = posFor(0);
   const pB = posFor(1);
   const pCur = pct <= 0 ? { x: padX + availX / 2, y: padY + availY / 2 } : posFor(easedP);
 
-  // Linha tracejada ligando centro do Ponto A ao centro do Ponto B
   if (pct > 0) {
     const aCx = pA.x + cropW / 2;
     const aCy = pA.y + cropH / 2;
@@ -327,7 +356,6 @@ function drawAnimeMotionFrame(nowMs) {
     ctx.stroke();
     ctx.restore();
 
-    // Marcadores A e B
     ctx.font = "bold 10px sans-serif";
     ctx.fillStyle = "#ff8585";
     ctx.fillText("A", aCx - 4, aCy - 6);
@@ -335,21 +363,18 @@ function drawAnimeMotionFrame(nowMs) {
     ctx.fillText("B", bCx - 4, bCy - 6);
   }
 
-  // Janela verde (Area recortada do clipe)
   ctx.fillStyle = "rgba(30, 230, 0, 0.78)";
   ctx.fillRect(pCur.x, pCur.y, cropW, cropH);
   ctx.strokeStyle = "#86efac";
   ctx.lineWidth = 2;
   ctx.strokeRect(pCur.x, pCur.y, cropW, cropH);
 
-  // Texto discreto dentro da janela verde
   ctx.fillStyle = "#042600";
   ctx.font = "bold 10px sans-serif";
   ctx.textAlign = "center";
   ctx.fillText(presetCfg ? presetCfg.aspect : "4:5", pCur.x + cropW / 2, pCur.y + 15);
   ctx.textAlign = "left";
 
-  // Alvo central (circulo vermelho + ponto vermelho igual ao desenho)
   const targetX = padX + srcW / 2;
   const targetY = padY + srcH / 2;
   ctx.strokeStyle = "#ff2424";
@@ -368,14 +393,17 @@ function drawAnimeMotionFrame(nowMs) {
 function toggleAnimePanel() {
   const isAnime = $("framingMode").value === "anime_pan";
   $("animeMotionPanel").hidden = !isAnime;
-  if (isAnime && !animeRafId) {
+  const formatPane = document.querySelector('.tab-pane[data-pane="formato"]');
+  const visible = isAnime && (!formatPane || !formatPane.hidden);
+  if (visible && !animeRafId) {
     animeRafId = requestAnimationFrame(drawAnimeMotionFrame);
-  } else if (!isAnime && animeRafId) {
+  } else if (!visible && animeRafId) {
     cancelAnimationFrame(animeRafId);
     animeRafId = null;
   }
 }
 
+// ================= PERFIS & PRESETS =================
 function applyProfile(kind) {
   if (kind === "p2") {
     $("presetKey").value = "4_5_turbo_360";
@@ -397,6 +425,7 @@ function applyProfile(kind) {
     $("fpsSelect").value = "30";
     $("framingMode").value = "anime_pan";
     $("animeDirections").value = "all";
+    $("animeFrequency").value = "always";
     $("animeCurve").value = "linear";
     $("animeOverscan").value = "1.18";
     $("animeSpeedPct").value = "50";
@@ -428,80 +457,10 @@ function applyProfile(kind) {
   updateGreenPreview();
 }
 
-function updateJobUI(state) {
-  $("jobStage").textContent = state.stage || "--";
-  $("jobPct").textContent = `${state.progress ?? 0}%`;
-  $("progressBar").style.width = `${state.progress ?? 0}%`;
-  $("jobEta").textContent = state.eta_seconds != null ? `ETA: ${state.eta_seconds.toFixed(1)}s` : "ETA: --";
-  $("jobStatusBadge").textContent = state.status;
-
-  if (Array.isArray(state.logs)) {
-    const box = $("logBox");
-    box.textContent = state.logs.join("\n");
-    box.scrollTop = box.scrollHeight;
-  }
-
-  const running = state.status === "queued" || state.status === "running";
-  $("btnRender").disabled = running;
-  $("btnCancel").disabled = !running;
-
-  if (state.status === "done" && state.output_url) {
-    $("previewPlayer").src = state.output_url;
-    $("previewInfo").textContent = `Render concluido: ${state.output_file}`;
-    loadLibrary();
-  }
-}
-
-function attachEvents(jobId) {
-  if (evtSource) evtSource.close();
-  evtSource = new EventSource(`/api/jobs/${jobId}/events`);
-  evtSource.onmessage = (ev) => {
-    const state = JSON.parse(ev.data);
-    updateJobUI(state);
-    if (["done", "error", "cancelled"].includes(state.status)) {
-      evtSource.close();
-      evtSource = null;
-    }
-  };
-  evtSource.onerror = async () => {
-    if (evtSource) evtSource.close();
-    const res = await fetch(`/api/jobs/${jobId}`);
-    if (res.ok) updateJobUI(await res.json());
-  };
-}
-
-document.addEventListener("DOMContentLoaded", () => {
-  loadLibrary();
-
-  $("threadsInput").addEventListener("input", () => {
-    $("threadsInput").dataset.touched = "1";
-  });
-  $("vignetteStrength").addEventListener("input", (e) => {
-    $("vigVal").textContent = Number(e.target.value).toFixed(2);
-  });
-  $("subtitleScaleY").addEventListener("input", (e) => {
-    $("scaleYVal").textContent = Number(e.target.value).toFixed(2);
-    updateGreenPreview();
-  });
-  ["presetKey", "subtitleFont", "subtitleSizePct", "subtitlePosPct", "subtitleLowercase"].forEach((id) => {
-    $(id).addEventListener("input", updateGreenPreview);
-    $(id).addEventListener("change", updateGreenPreview);
-  });
-  document.querySelectorAll("#subPosGrid .pos-cell").forEach((cell) => {
-    cell.addEventListener("click", () => setSubtitleAlignment(cell.dataset.align));
-  });
-  setSubtitleAlignment(5);
-
-  $("btnRefresh").onclick = loadLibrary;
-  $("btnOpenRenders").onclick = () => fetch("/api/open-renders", { method: "POST" });
-  $("btnClearCache").onclick = async () => {
-    await fetch("/api/clear-cache", { method: "POST" });
-    $("logBox").textContent += "\n[OK] Cache e temp limpos em E:\\BebezaoCUTS.";
-  };
-  $("btnProfileP2").onclick = () => applyProfile("p2");
-  $("btnProfileP1").onclick = () => applyProfile("p1");
 function collectFormSettings() {
   return {
+    audio_start: Number($("audioStart").value),
+    target_duration: Number($("targetDuration").value),
     preset_key: $("presetKey").value,
     fps: Number($("fpsSelect").value),
     framing_mode: $("framingMode").value,
@@ -537,11 +496,12 @@ function collectFormSettings() {
   };
 }
 
-function applyUserPreset(name) {
-  const s = userPresets[name];
+function applySettingsDict(s) {
   if (!s) return;
+  if (s.audio_start != null) $("audioStart").value = s.audio_start;
+  if (s.target_duration != null) $("targetDuration").value = s.target_duration;
   if (s.preset_key) $("presetKey").value = s.preset_key;
-  if (s.fps) $("fpsSelect").value = String(s.fps);
+  if (s.fps != null) $("fpsSelect").value = String(s.fps);
   if (s.framing_mode) $("framingMode").value = s.framing_mode;
   if (s.anime_directions) $("animeDirections").value = s.anime_directions;
   if (s.anime_frequency) $("animeFrequency").value = s.anime_frequency;
@@ -551,7 +511,10 @@ function applyUserPreset(name) {
     $("animeSpeedPct").value = s.anime_speed_pct;
     updateAnimeSpeedUI();
   }
-  if (s.threads != null) $("threadsInput").value = s.threads;
+  if (s.threads != null) {
+    $("threadsInput").value = s.threads;
+    $("threadsInput").dataset.touched = "1";
+  }
   if (s.priority_mode) $("priorityMode").value = s.priority_mode;
   if (s.seed != null) $("seedInput").value = s.seed;
   if (s.sync_mode) $("syncMode").value = s.sync_mode;
@@ -585,13 +548,404 @@ function applyUserPreset(name) {
   updateGreenPreview();
 }
 
-  $("btnProfileAnime").onclick = () => applyProfile("anime");
-  $("userPresetSelect").addEventListener("change", (e) => {
-    if (e.target.value) applyUserPreset(e.target.value);
+function applyUserPreset(name) {
+  applySettingsDict(userPresets[name]);
+}
+
+// ================= EDITOR DE CORTES (ESTILO TIKTOK STUDIO) =================
+function fmtTimeShort(sec) {
+  const s = Math.max(0, sec);
+  const mm = Math.floor(s / 60);
+  const ss = Math.floor(s % 60);
+  return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+}
+
+function fmtTimecodeFF(sec, fps) {
+  const s = Math.max(0, sec);
+  const mm = Math.floor(s / 60);
+  const ss = Math.floor(s % 60);
+  const ff = Math.min(Math.max(0, Math.round(fps) - 1), Math.floor((s - Math.floor(s)) * fps));
+  return `${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}:${String(ff).padStart(2, "0")}`;
+}
+
+async function openExclusionTimeline(videoRel) {
+  if (!videoRel) return;
+  $("exVideoBadge").textContent = "Carregando...";
+  try {
+    const res = await fetch(`/api/raw-timeline?video=${encodeURIComponent(videoRel)}`);
+    if (!res.ok) {
+      $("exVideoBadge").textContent = `Erro HTTP ${res.status}`;
+      return;
+    }
+    const info = await res.json();
+    exState.video = info.video;
+    exState.duration = info.duration;
+    exState.fps = info.fps;
+    exState.totalFrames = info.total_frames;
+    exState.ranges = (info.exclusions || []).map((r) => ({ ...r }));
+    exState.markInFrame = null;
+
+    $("exVideoBadge").textContent = `${info.fps} fps • ${info.width}x${info.height} • Snap Frame`;
+    $("editorEmptyState").hidden = true;
+    $("exTimelineWrap").hidden = false;
+
+    const player = $("rawEditorPlayer");
+    if (player.dataset.loadedVideo !== info.video) {
+      player.pause();
+      player.src = info.video_url;
+      player.dataset.loadedVideo = info.video;
+      $("btnPlayPause").textContent = "▶ Play";
+    }
+    updateEditorPlayheadUI(0);
+    renderTimelineRuler();
+    renderExclusionZones();
+  } catch (_) {
+    $("exVideoBadge").textContent = "Erro de conexão";
+  }
+}
+
+function updateEditorPlayheadUI(curSec) {
+  const dur = Math.max(0.01, exState.duration);
+  const pct = Math.max(0, Math.min(100, (curSec / dur) * 100));
+  $("exPlayhead").style.left = `${pct}%`;
+  $("ttTimecode").textContent = `${fmtTimecodeFF(curSec, exState.fps)} / ${fmtTimecodeFF(dur, exState.fps)}`;
+}
+
+function seekEditorToFrame(frame) {
+  const f = Math.max(0, Math.min(exState.totalFrames, frame));
+  const ts = Math.min(Math.max(0, exState.duration - 0.01), f / Math.max(1, exState.fps));
+  const player = $("rawEditorPlayer");
+  player.currentTime = ts;
+  updateEditorPlayheadUI(ts);
+}
+
+function renderTimelineRuler() {
+  const ruler = $("exRuler");
+  ruler.innerHTML = "";
+  const steps = 6;
+  for (let i = 0; i <= steps; i++) {
+    const frac = i / steps;
+    const sec = exState.duration * frac;
+    const frame = Math.round(exState.totalFrames * frac);
+    const tick = document.createElement("span");
+    tick.className = "ex-ruler-tick";
+    tick.style.left = `${frac * 100}%`;
+    if (i === 0) tick.style.transform = "translateX(0)";
+    else if (i === steps) tick.style.transform = "translateX(-100%)";
+    tick.textContent = `${fmtTimeShort(sec)} (f${frame})`;
+    ruler.appendChild(tick);
+  }
+}
+
+function mergeRanges(ranges) {
+  const sorted = [...ranges]
+    .filter((r) => r.end_frame > r.start_frame)
+    .sort((a, b) => a.start_frame - b.start_frame);
+  const out = [];
+  for (const r of sorted) {
+    if (out.length && r.start_frame <= out[out.length - 1].end_frame) {
+      const prev = out[out.length - 1];
+      prev.end_frame = Math.max(prev.end_frame, r.end_frame);
+      prev.end = prev.end_frame / exState.fps;
+    } else {
+      out.push({
+        start_frame: r.start_frame,
+        end_frame: r.end_frame,
+        start: r.start_frame / exState.fps,
+        end: r.end_frame / exState.fps,
+      });
+    }
+  }
+  return out;
+}
+
+function renderExclusionZones() {
+  exState.ranges = mergeRanges(exState.ranges);
+  const layer = $("exZonesLayer");
+  const chips = $("exZonesChips");
+  layer.innerHTML = "";
+  chips.innerHTML = "";
+
+  const totalF = Math.max(1, exState.totalFrames);
+  let discardedSec = 0;
+
+  exState.ranges.forEach((r, idx) => {
+    const leftPct = (r.start_frame / totalF) * 100;
+    const widthPct = ((r.end_frame - r.start_frame) / totalF) * 100;
+    discardedSec += r.end - r.start;
+
+    const div = document.createElement("div");
+    div.className = "ex-zone";
+    div.style.left = `${leftPct}%`;
+    div.style.width = `${widthPct}%`;
+    if (widthPct > 8) {
+      const lbl = document.createElement("span");
+      lbl.className = "ex-zone-label";
+      lbl.textContent = "NÃO ENTRA";
+      div.appendChild(lbl);
+    }
+    layer.appendChild(div);
+
+    const chip = document.createElement("span");
+    chip.className = "ex-zone-chip";
+    chip.innerHTML = `<span>${fmtTimeShort(r.start)} - ${fmtTimeShort(r.end)} (f${r.start_frame}-f${r.end_frame})</span>`;
+    const delBtn = document.createElement("button");
+    delBtn.type = "button";
+    delBtn.textContent = "×";
+    delBtn.title = "Remover zona";
+    delBtn.onclick = () => {
+      exState.ranges.splice(idx, 1);
+      renderExclusionZones();
+    };
+    chip.appendChild(delBtn);
+    chips.appendChild(chip);
   });
+
+  const usableSec = Math.max(0, exState.duration - discardedSec);
+  $("exStats").textContent =
+    `Duração Total: ${fmtTimeShort(exState.duration)} | Descartado: ${fmtTimeShort(discardedSec)} | Aproveitável: ${fmtTimeShort(usableSec)}`;
+}
+
+function clientXToSnappedFrame(clientX) {
+  const rect = $("exTrack").getBoundingClientRect();
+  const frac = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+  return Math.round(frac * exState.totalFrames);
+}
+
+function setupExclusionTrackEvents() {
+  const track = $("exTrack");
+  const player = $("rawEditorPlayer");
+
+  player.addEventListener("timeupdate", () => updateEditorPlayheadUI(player.currentTime));
+  player.addEventListener("ended", () => {
+    $("btnPlayPause").textContent = "▶ Play";
+  });
+
+  $("btnPlayPause").onclick = () => {
+    if (!exState.video) return;
+    if (player.paused) {
+      player.play();
+      $("btnPlayPause").textContent = "⏸ Pause";
+    } else {
+      player.pause();
+      $("btnPlayPause").textContent = "▶ Play";
+    }
+  };
+
+  $("btnStepBack").onclick = () => {
+    if (!exState.video) return;
+    player.pause();
+    $("btnPlayPause").textContent = "▶ Play";
+    const curFrame = Math.round(player.currentTime * exState.fps);
+    seekEditorToFrame(curFrame - 1);
+  };
+
+  $("btnStepFwd").onclick = () => {
+    if (!exState.video) return;
+    player.pause();
+    $("btnPlayPause").textContent = "▶ Play";
+    const curFrame = Math.round(player.currentTime * exState.fps);
+    seekEditorToFrame(curFrame + 1);
+  };
+
+  $("btnMarkIn").onclick = () => {
+    if (!exState.video) return;
+    const curFrame = Math.round(player.currentTime * exState.fps);
+    exState.markInFrame = curFrame;
+    $("exMarkStatus").textContent = `Início marcado no frame ${curFrame} (${fmtTimeShort(curFrame / exState.fps)}). Vá até o fim e clique em "] Fim & Bloquear".`;
+  };
+
+  $("btnMarkOut").onclick = () => {
+    if (!exState.video) return;
+    if (exState.markInFrame === null) {
+      $("exMarkStatus").textContent = "Marque primeiro o [ Início ou arraste na barra abaixo.";
+      return;
+    }
+    const curFrame = Math.round(player.currentTime * exState.fps);
+    const f0 = Math.min(exState.markInFrame, curFrame);
+    const f1 = Math.max(exState.markInFrame, curFrame);
+    if (f1 - f0 >= 2) {
+      exState.ranges.push({
+        start_frame: f0,
+        end_frame: f1,
+        start: f0 / exState.fps,
+        end: f1 / exState.fps,
+      });
+      renderExclusionZones();
+      $("exMarkStatus").textContent = `Trecho bloqueado: f${f0} -> f${f1}. Clique em "Salvar Cortes" para gravar.`;
+    }
+    exState.markInFrame = null;
+  };
+
+  track.addEventListener("mousedown", (e) => {
+    if (!exState.video || e.button !== 0) return;
+    player.pause();
+    $("btnPlayPause").textContent = "▶ Play";
+    const frame = clientXToSnappedFrame(e.clientX);
+    exState.dragging = true;
+    exState.movedDuringDrag = false;
+    exState.dragStartX = e.clientX;
+    exState.dragStartFrame = frame;
+    exState.dragCurFrame = frame;
+    seekEditorToFrame(frame);
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!exState.dragging) return;
+    if (Math.abs(e.clientX - exState.dragStartX) > 5) {
+      exState.movedDuringDrag = true;
+      $("exDragBox").hidden = false;
+    }
+    exState.dragCurFrame = clientXToSnappedFrame(e.clientX);
+    if (exState.movedDuringDrag) {
+      updateDragBoxVisual();
+    }
+    seekEditorToFrame(exState.dragCurFrame);
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!exState.dragging) return;
+    exState.dragging = false;
+    $("exDragBox").hidden = true;
+    if (exState.movedDuringDrag) {
+      const f0 = Math.min(exState.dragStartFrame, exState.dragCurFrame);
+      const f1 = Math.max(exState.dragStartFrame, exState.dragCurFrame);
+      if (f1 - f0 >= Math.max(2, Math.round(exState.fps * 0.2))) {
+        exState.ranges.push({
+          start_frame: f0,
+          end_frame: f1,
+          start: f0 / exState.fps,
+          end: f1 / exState.fps,
+        });
+        renderExclusionZones();
+      }
+    }
+  });
+}
+
+function updateDragBoxVisual() {
+  const f0 = Math.min(exState.dragStartFrame, exState.dragCurFrame);
+  const f1 = Math.max(exState.dragStartFrame, exState.dragCurFrame);
+  const totalF = Math.max(1, exState.totalFrames);
+  const box = $("exDragBox");
+  box.style.left = `${(f0 / totalF) * 100}%`;
+  box.style.width = `${((f1 - f0) / totalF) * 100}%`;
+}
+
+async function saveCurrentExclusions() {
+  if (!exState.video) return;
+  const res = await fetch("/api/exclusions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      video: exState.video,
+      fps: exState.fps,
+      total_frames: exState.totalFrames,
+      duration: exState.duration,
+      ranges: exState.ranges,
+    }),
+  });
+  if (res.ok) {
+    const data = await res.json();
+    exState.ranges = data.exclusions || [];
+    renderExclusionZones();
+    $("exMarkStatus").textContent = `Salvo em E:\\BebezaoCUTS\\exclusions\\${data.file}!`;
+    $("logBox").textContent += `\n[OK] Exclusões de "${exState.video}" salvas.`;
+    loadLibrary();
+  }
+}
+
+// ================= PROGRESSO SSE =================
+function updateJobUI(state) {
+  $("jobStage").textContent = state.stage || "--";
+  $("jobPct").textContent = `${state.progress ?? 0}%`;
+  $("progressBar").style.width = `${state.progress ?? 0}%`;
+  $("jobEta").textContent = state.eta_seconds != null ? `ETA: ${state.eta_seconds.toFixed(1)}s` : "ETA: --";
+  $("jobStatusBadge").textContent = state.status;
+
+  if (Array.isArray(state.logs)) {
+    const box = $("logBox");
+    box.textContent = state.logs.join("\n");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  const running = state.status === "queued" || state.status === "running";
+  $("btnRender").disabled = running;
+  $("btnCancel").disabled = !running;
+
+  if (state.status === "done" && state.output_url) {
+    $("previewPlayer").src = state.output_url;
+    $("previewInfo").textContent = `Render concluído: ${state.output_file}`;
+    loadLibrary();
+  }
+}
+
+function attachEvents(jobId) {
+  if (evtSource) evtSource.close();
+  evtSource = new EventSource(`/api/jobs/${jobId}/events`);
+  evtSource.onmessage = (ev) => {
+    const state = JSON.parse(ev.data);
+    updateJobUI(state);
+    if (["done", "error", "cancelled"].includes(state.status)) {
+      evtSource.close();
+      evtSource = null;
+    }
+  };
+  evtSource.onerror = async () => {
+    if (evtSource) evtSource.close();
+    const res = await fetch(`/api/jobs/${jobId}`);
+    if (res.ok) updateJobUI(await res.json());
+  };
+}
+
+// ================= INIT =================
+document.addEventListener("DOMContentLoaded", () => {
+  loadLibrary();
+
+  document.querySelectorAll(".cat-pill").forEach((btn) => {
+    btn.addEventListener("click", () => switchCategoryTab(btn.dataset.tab));
+  });
+
+  $("threadsInput").addEventListener("input", () => {
+    $("threadsInput").dataset.touched = "1";
+  });
+  $("vignetteStrength").addEventListener("input", (e) => {
+    $("vigVal").textContent = Number(e.target.value).toFixed(2);
+  });
+  $("subtitleScaleY").addEventListener("input", (e) => {
+    $("scaleYVal").textContent = Number(e.target.value).toFixed(2);
+    updateGreenPreview();
+  });
+  ["presetKey", "subtitleFont", "subtitleSizePct", "subtitlePosPct", "subtitleLowercase"].forEach((id) => {
+    $(id).addEventListener("input", updateGreenPreview);
+    $(id).addEventListener("change", updateGreenPreview);
+  });
+  document.querySelectorAll("#subPosGrid .pos-cell").forEach((cell) => {
+    cell.addEventListener("click", () => setSubtitleAlignment(cell.dataset.align));
+  });
+  setSubtitleAlignment(5);
+
+  $("btnRefresh").onclick = loadLibrary;
+  $("btnOpenRenders").onclick = () => fetch("/api/open-renders", { method: "POST" });
+  $("btnClearCache").onclick = async () => {
+    await fetch("/api/clear-cache", { method: "POST" });
+    $("logBox").textContent += "\n[OK] Cache e temp limpos em E:\\BebezaoCUTS.";
+  };
+
+  $("btnProfileP2").onclick = () => applyProfile("p2");
+  $("btnProfileP1").onclick = () => applyProfile("p1");
+  $("btnProfileAnime").onclick = () => applyProfile("anime");
+
+  $("btnApplyPreset").onclick = () => {
+    const name = $("userPresetSelect").value;
+    if (!name || !userPresets[name]) return;
+    applyUserPreset(name);
+    $("logBox").textContent += `\n[OK] Preset "${name}" aplicado (todas as opções restauradas).`;
+  };
   $("btnSavePreset").onclick = async () => {
-    const suggested = $("projectName").value.trim() || "meu_preset";
-    const name = window.prompt("Nome do preset:", suggested);
+    const currentSel = $("userPresetSelect").value;
+    const suggested = currentSel || $("projectName").value.trim() || "meu_preset";
+    const name = window.prompt("Nome do preset permanente (E:\\BebezaoCUTS\\presets\\):", suggested);
     if (!name || !name.trim()) return;
     const clean = name.trim();
     const res = await fetch("/api/user-presets", {
@@ -604,7 +958,7 @@ function applyUserPreset(name) {
       userPresets = data.user_presets || {};
       setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
       $("userPresetSelect").value = clean;
-      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo em E:\\BebezaoCUTS\\presets.json.`;
+      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo em E:\\BebezaoCUTS\\presets\\${data.file || ""}.`;
     }
   };
   $("btnDeletePreset").onclick = async () => {
@@ -622,6 +976,17 @@ function applyUserPreset(name) {
       $("logBox").textContent += `\n[OK] Preset "${name}" removido.`;
     }
   };
+
+  $("exVideoSelect").addEventListener("change", (e) => {
+    if (e.target.value) openExclusionTimeline(e.target.value);
+  });
+  $("btnClearExclusions").onclick = () => {
+    exState.ranges = [];
+    renderExclusionZones();
+  };
+  $("btnSaveExclusions").onclick = saveCurrentExclusions;
+  setupExclusionTrackEvents();
+
   $("framingMode").addEventListener("change", toggleAnimePanel);
   $("animeSpeedPct").addEventListener("input", updateAnimeSpeedUI);
   document.querySelectorAll(".btn-speed-chip").forEach((btn) => {

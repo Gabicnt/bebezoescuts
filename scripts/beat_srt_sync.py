@@ -12,7 +12,12 @@ from pathlib import Path
 from typing import Any
 
 from scripts.config import DIRS
-from scripts.media_analyzer import build_clean_subtakes, detect_scene_cuts
+from scripts.media_analyzer import (
+    build_clean_subtakes,
+    detect_scene_cuts,
+    load_video_exclusions,
+    subtract_exclusions,
+)
 from scripts.process_utils import resolve_ffmpeg_binaries, run_command
 
 _SRT_TIME_RE = re.compile(
@@ -289,6 +294,19 @@ def assign_clean_clips(
             margin_before_cut=margin_before_cut,
             min_take_len=0.55,
         )
+
+        # Aplica zonas excluidas da Timeline de Descarte antes da selecao de clipes
+        ex_data = load_video_exclusions(vpath)
+        ex_ranges = ex_data.get("ranges") or []
+        if ex_ranges:
+            before_sec = sum(tk[1] - tk[0] for tk in takes)
+            takes = subtract_exclusions(takes, ex_ranges, min_take_len=0.55)
+            after_sec = sum(tk[1] - tk[0] for tk in takes)
+            if on_status:
+                on_status(
+                    f"Exclusoes aplicadas em {vpath.name}: {len(ex_ranges)} zona(s) bloqueada(s), {after_sec:.1f}s uteis (de {before_sec:.1f}s)"
+                )
+
         if takes:
             catalog.append(
                 {

@@ -1,4 +1,4 @@
-"""Servidor web local minimo (HTTP + SSE + streaming direto para E:\\) em Python padrao."""
+"""Servidor web local minimo (HTTP + SSE + streaming Range direto para E:\\) em Python padrao."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import uuid
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 # Garante import relativo a E:\BebezaoCUTS mesmo rodando direto via `py scripts/server.py`
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -36,12 +36,30 @@ from scripts.config import (
     VIDEO_EXTENSIONS,
     ensure_directories_and_env,
 )
+from scripts.media_analyzer import load_video_exclusions, probe_media, save_video_exclusions
 from scripts.process_utils import cleanup_temp_dir
 from scripts.render_engine import RenderJobState, run_render_pipeline
 
 JOBS: dict[str, RenderJobState] = {}
 JOBS_LOCK = threading.Lock()
 JOB_CONDITIONS: dict[str, threading.Condition] = {}
+
+# Cache leve em RAM para metadados ffprobe (evita re-probing repetido na UI)
+PROBE_CACHE: dict[tuple[str, int, int], dict[str, Any]] = {}
+PROBE_CACHE_LOCK = threading.Lock()
+
+
+def _cached_probe(video_path: Path) -> dict[str, Any]:
+    st = video_path.stat()
+    key = (str(video_path), st.st_size, st.st_mtime_ns)
+    with PROBE_CACHE_LOCK:
+        hit = PROBE_CACHE.get(key)
+    if hit is not None:
+        return hit
+    meta = probe_media(video_path)
+    with PROBE_CACHE_LOCK:
+        PROBE_CACHE[key] = meta
+    return meta
 
 
 def _list_files(base_dir: Path, allowed_exts: set[str]) -> list[str]:
@@ -67,30 +85,92 @@ def _notify_job(job_id: str) -> None:
             cond.notify_all()
 
 
-def _user_presets_path() -> Path:
-    return DIRS["base"] / "presets.json"
+def _slugify_name(name: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", name.strip()).strip("._-")
+    return cleaned or f"item_{uuid.uuid4().hex[:6]}"
+
+
+def _migrate_legacy_presets_file() -> None:
+    legacy = DIRS["base"] / "presets.json"
+    if not legacy.exists():
+        return
+    try:
+        data = json.loads(legacy.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            DIRS["presets"].mkdir(parents=True, exist_ok=True)
+            for name, settings in data.items():
+                if isinstance(settings, dict):
+                    _save_single_preset_file(str(name), settings)
+        legacy.unlink(missing_ok=True)
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
+def _preset_file_path(name: str) -> Path:
+    return DIRS["presets"] / f"{_slugify_name(name)}.json"
+
+
+def _save_single_preset_file(name: str, settings: dict[str, Any]) -> Path:
+    DIRS["presets"].mkdir(parents=True, exist_ok=True)
+    target = _preset_file_path(name)
+    payload = {
+        "name": name,
+        "updated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "settings": settings,
+    }
+    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return target
 
 
 def _load_user_presets() -> dict[str, Any]:
-    p = _user_presets_path()
-    if not p.exists():
-        return {}
-    try:
-        data = json.loads(p.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, json.JSONDecodeError):
-        return {}
+    DIRS["presets"].mkdir(parents=True, exist_ok=True)
+    _migrate_legacy_presets_file()
+    out: dict[str, Any] = {}
+    for p in sorted(DIRS["presets"].glob("*.json")):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and "settings" in data:
+                name = str(data.get("name") or p.stem)
+                out[name] = data["settings"]
+            elif isinstance(data, dict):
+                out[p.stem] = data
+        except (OSError, json.JSONDecodeError):
+            continue
+    return out
 
 
-def _save_user_presets(data: dict[str, Any]) -> None:
-    _user_presets_path().write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+def _delete_single_preset_file(name: str) -> None:
+    DIRS["presets"].mkdir(parents=True, exist_ok=True)
+    target = _preset_file_path(name)
+    if target.exists():
+        target.unlink(missing_ok=True)
+        return
+    for p in DIRS["presets"].glob("*.json"):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("name") == name:
+                p.unlink(missing_ok=True)
+                break
+        except (OSError, json.JSONDecodeError):
+            pass
+
+
+def _resolve_raw_video(rel: str) -> Optional[Path]:
+    if not rel:
+        return None
+    target = (DIRS["brutos"] / rel).resolve()
+    brutos_root = DIRS["brutos"].resolve()
+    if target != brutos_root and brutos_root not in target.parents:
+        return None
+    if not target.exists() or not target.is_file():
+        return None
+    return target
 
 
 class StudioHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, format: str, *args: Any) -> None:
-        # Mantem console limpo
         pass
 
     def _send_json(self, payload: Any, status: int = 200) -> None:
@@ -126,15 +206,18 @@ class StudioHandler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(length))
             self.end_headers()
 
-            with path.open("rb") as f:
-                f.seek(start)
-                remaining = length
-                while remaining > 0:
-                    chunk = f.read(min(65536, remaining))
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
-                    remaining -= len(chunk)
+            try:
+                with path.open("rb") as f:
+                    f.seek(start)
+                    remaining = length
+                    while remaining > 0:
+                        chunk = f.read(min(131072, remaining))
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+                        remaining -= len(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                pass
             return
 
         self.send_response(HTTPStatus.OK)
@@ -142,12 +225,15 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(size))
         self.end_headers()
-        with path.open("rb") as f:
-            while True:
-                chunk = f.read(65536)
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
+        try:
+            with path.open("rb") as f:
+                while True:
+                    chunk = f.read(131072)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
 
     def _read_json_body(self) -> dict[str, Any]:
         length = int(self.headers.get("Content-Length", "0") or "0")
@@ -175,6 +261,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return
             self._send_file(target, "video/mp4")
             return
+        if path.startswith("/brutos/"):
+            rel = urllib.parse.unquote(path[len("/brutos/") :])
+            target = _resolve_raw_video(rel)
+            if not target:
+                self.send_error(HTTPStatus.NOT_FOUND)
+                return
+            self._send_file(target)
+            return
 
         if path == "/api/library":
             usage = shutil.disk_usage(DIRS["base"])
@@ -183,6 +277,13 @@ class StudioHandler(BaseHTTPRequestHandler):
                 key=lambda p: p.stat().st_mtime,
                 reverse=True,
             )[:15]
+            raw_list = _list_files(DIRS["brutos"], VIDEO_EXTENSIONS)
+            exclusions_counts: dict[str, int] = {}
+            for rel in raw_list:
+                vpath = _resolve_raw_video(rel)
+                if vpath:
+                    ex_data = load_video_exclusions(vpath)
+                    exclusions_counts[rel] = len(ex_data.get("ranges") or [])
             self._send_json(
                 {
                     "base_dir": str(DIRS["base"]),
@@ -193,9 +294,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                     "default_threads": DEFAULT_THREADS,
                     "presets": QUALITY_PRESETS,
                     "user_presets": _load_user_presets(),
+                    "exclusions_counts": exclusions_counts,
                     "audios": _list_files(DIRS["musicas"], AUDIO_EXTENSIONS),
                     "srts": _list_files(DIRS["musicas"], SUBTITLE_EXTENSIONS),
-                    "raw_videos": _list_files(DIRS["brutos"], VIDEO_EXTENSIONS),
+                    "raw_videos": raw_list,
                     "covers": _list_files(DIRS["assets"], IMAGE_EXTENSIONS),
                     "fonts": _list_files(DIRS["assets"], FONT_EXTENSIONS),
                     "renders": [
@@ -206,6 +308,32 @@ class StudioHandler(BaseHTTPRequestHandler):
                         }
                         for p in renders
                     ],
+                }
+            )
+            return
+
+        if path == "/api/raw-timeline":
+            qs = urllib.parse.parse_qs(parsed.query)
+            rel = urllib.parse.unquote((qs.get("video", [""])[0] or "").strip())
+            vpath = _resolve_raw_video(rel)
+            if not vpath:
+                self._send_json({"error": "Video bruto nao encontrado"}, status=404)
+                return
+            meta = _cached_probe(vpath)
+            fps = float(meta.get("fps") or 24.0)
+            duration = float(meta.get("duration") or 0.0)
+            total_frames = max(1, int(round(duration * fps)))
+            ex_data = load_video_exclusions(vpath)
+            self._send_json(
+                {
+                    "video": rel,
+                    "video_url": f"/brutos/{urllib.parse.quote(rel)}",
+                    "duration": round(duration, 4),
+                    "fps": round(fps, 3),
+                    "total_frames": total_frames,
+                    "width": meta.get("width", 0),
+                    "height": meta.get("height", 0),
+                    "exclusions": ex_data.get("ranges") or [],
                 }
             )
             return
@@ -333,8 +461,37 @@ class StudioHandler(BaseHTTPRequestHandler):
                     for item in folder.iterdir():
                         if item.is_file():
                             item.unlink(missing_ok=True)
+            with PROBE_CACHE_LOCK:
+                PROBE_CACHE.clear()
             cleanup_temp_dir()
             self._send_json({"ok": True})
+            return
+
+        if path == "/api/exclusions":
+            try:
+                body = self._read_json_body()
+            except json.JSONDecodeError:
+                self._send_json({"error": "JSON invalido"}, status=400)
+                return
+            rel = str(body.get("video") or "").strip()
+            vpath = _resolve_raw_video(rel)
+            if not vpath:
+                self._send_json({"error": "Video bruto nao encontrado"}, status=404)
+                return
+            meta = _cached_probe(vpath)
+            fps = float(body.get("fps") or meta.get("fps") or 24.0)
+            duration = float(body.get("duration") or meta.get("duration") or 0.0)
+            total_frames = int(body.get("total_frames") or max(1, int(round(duration * fps))))
+            ranges = body.get("ranges") or []
+            saved_path = save_video_exclusions(
+                video_path=vpath,
+                ranges=ranges,
+                fps=fps,
+                total_frames=total_frames,
+                duration=duration,
+            )
+            updated = load_video_exclusions(vpath)
+            self._send_json({"ok": True, "file": saved_path.name, "exclusions": updated.get("ranges") or []})
             return
 
         if path == "/api/user-presets":
@@ -348,10 +505,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             if not name or not isinstance(settings, dict):
                 self._send_json({"error": "Informe nome e configuracoes do preset"}, status=400)
                 return
-            all_presets = _load_user_presets()
-            all_presets[name] = settings
-            _save_user_presets(all_presets)
-            self._send_json({"ok": True, "user_presets": all_presets})
+            saved_file = _save_single_preset_file(name, settings)
+            self._send_json({"ok": True, "file": saved_file.name, "user_presets": _load_user_presets()})
             return
 
         if path == "/api/user-presets/delete":
@@ -361,11 +516,9 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "JSON invalido"}, status=400)
                 return
             name = str(body.get("name") or "").strip()
-            all_presets = _load_user_presets()
-            if name in all_presets:
-                del all_presets[name]
-                _save_user_presets(all_presets)
-            self._send_json({"ok": True, "user_presets": all_presets})
+            if name:
+                _delete_single_preset_file(name)
+            self._send_json({"ok": True, "user_presets": _load_user_presets()})
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)

@@ -25,32 +25,42 @@
 
   <main class="layout">
     <section class="panel form-panel">
+      <!-- Perfis rapidos + Presets persistentes -->
       <div class="quick-profiles">
-        <span class="label-inline">Perfis rapidos:</span>
-        <button type="button" id="btnProfileP2" class="btn btn-pill">Estilo Projeto 2 (4:5 Minimalista)</button>
-        <button type="button" id="btnProfileP1" class="btn btn-pill">Estilo Projeto 1 (9:16 Turbo + CTA)</button>
-        <button type="button" id="btnProfileAnime" class="btn btn-pill btn-pill-anime">Modo Anime (Beat + Movimento A&rarr;B)</button>
+        <span class="label-inline">Perfis:</span>
+        <button type="button" id="btnProfileP2" class="btn btn-pill">4:5 Minimalista</button>
+        <button type="button" id="btnProfileP1" class="btn btn-pill">9:16 Turbo + CTA</button>
+        <button type="button" id="btnProfileAnime" class="btn btn-pill btn-pill-anime">Modo Anime (A&rarr;B)</button>
         <div class="user-presets-bar">
-          <select id="userPresetSelect" title="Meus presets salvos"></select>
+          <select id="userPresetSelect" title="Meus presets salvos em E:\BebezaoCUTS\presets\"></select>
+          <button type="button" id="btnApplyPreset" class="btn btn-mini btn-accent-soft" title="Aplicar todas as configuracoes do preset">Aplicar</button>
           <button type="button" id="btnSavePreset" class="btn btn-mini">Salvar Preset</button>
-          <button type="button" id="btnDeletePreset" class="btn btn-mini" title="Excluir preset selecionado">Excluir</button>
+          <button type="button" id="btnDeletePreset" class="btn btn-mini" title="Excluir arquivo do preset">Excluir</button>
         </div>
       </div>
 
-      <form id="renderForm" class="steps-stack">
-        <!-- ETAPA 1 -->
-        <section class="step-card">
+      <!-- Categorias (Abas em pilulas arredondadas, sem rolagem infinita) -->
+      <nav class="category-tabs" role="tablist" aria-label="Categorias do Estudio">
+        <button type="button" class="cat-pill active" data-tab="midia">Mídia &amp; Clipes</button>
+        <button type="button" class="cat-pill" data-tab="editor">Editor de Cortes</button>
+        <button type="button" class="cat-pill" data-tab="formato">Formato &amp; Anime</button>
+        <button type="button" class="cat-pill" data-tab="ritmo">Ritmo &amp; Vinheta</button>
+        <button type="button" class="cat-pill" data-tab="legenda">Legenda &amp; Spotify</button>
+      </nav>
+
+      <form id="renderForm" class="tabs-form">
+        <!-- CATEGORIA 1: MIDIA & CLIPES -->
+        <section class="step-card tab-pane active" data-pane="midia">
           <div class="step-header">
-            <span class="step-badge">ETAPA 1</span>
             <div>
-              <h2>Musica, Legenda e Clipes Brutos</h2>
-              <p class="step-desc">Escolha o audio, o arquivo .srt e os videos de fundo em <code>E:\BebezaoCUTS</code>.</p>
+              <h2>Mídia &amp; Clipes Brutos</h2>
+              <p class="step-desc">Escolha música, legenda <code>.srt</code>, stem de kick opcional e vídeos em <code>brutos\</code>.</p>
             </div>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label for="audioFile">Audio da musica (<code>musicas\</code>)</label>
+              <label for="audioFile">Áudio da música (<code>musicas\</code>)</label>
               <div class="inline-row">
                 <select id="audioFile" required></select>
                 <label class="btn btn-mini upload-btn">+ Enviar<input type="file" data-folder="musicas" accept=".mp3,.m4a,.wav,.aac,.flac,.ogg" hidden /></label>
@@ -72,37 +82,96 @@
               <input type="text" id="projectName" placeholder="Ex.: 2am_preview" />
             </div>
             <div class="field">
-              <label for="audioStart">Inicio na musica (segundos)</label>
+              <label for="audioStart">Início na música (segundos)</label>
               <input type="number" id="audioStart" min="0" step="0.1" value="0" />
             </div>
             <div class="field">
-              <label for="targetDuration">Duracao alvo (segundos)</label>
+              <label for="targetDuration">Duração alvo (segundos)</label>
               <input type="number" id="targetDuration" min="3" max="180" step="0.5" value="20" />
             </div>
           </div>
 
           <div class="sub-block">
             <div class="inline-between">
-              <label class="field-title">Videos brutos (<code>brutos\</code>) &mdash; vazio usa todo o repertorio</label>
+              <label class="field-title">Vídeos brutos (<code>brutos\</code>) &mdash; vazio usa todo o repertório (clique em ✂ para editar cortes)</label>
               <label class="btn btn-mini upload-btn">+ Enviar Brutos<input type="file" data-folder="brutos" accept=".mp4,.mov,.mkv,.webm,.avi,.m4v" multiple hidden /></label>
             </div>
             <div id="rawVideosList" class="chip-list"></div>
           </div>
         </section>
 
-        <!-- ETAPA 2 -->
-        <section class="step-card">
-          <div class="step-header">
-            <span class="step-badge">ETAPA 2</span>
+        <!-- CATEGORIA 2: EDITOR DE CORTES (ESTILO TIKTOK STUDIO) -->
+        <section class="step-card tab-pane" data-pane="editor" hidden>
+          <div class="studio-editor-top">
             <div>
-              <h2>Formato, Qualidade e Hardware</h2>
-              <p class="step-desc">Defina resolucao (4:5 ou 9:16), enquadramento e limite de CPU para render seguro.</p>
+              <h2>Editor de Cortes (Descarte de Trechos)</h2>
+              <p class="step-desc">Selecione o vídeo em cima para carregar no player. Marque partes que <strong>NÃO entram</strong> na edição.</p>
+            </div>
+            <div class="ex-picker-row">
+              <select id="exVideoSelect"></select>
+              <span id="exVideoBadge" class="snap-badge">Snap no Frame</span>
+            </div>
+          </div>
+
+          <div id="editorEmptyState" class="editor-empty">
+            Selecione um vídeo bruto acima para carregar no player.
+          </div>
+
+          <div id="exTimelineWrap" class="tt-editor-shell" hidden>
+            <!-- Player Central estilo TikTok Studio -->
+            <div class="tt-player-stage">
+              <video id="rawEditorPlayer" class="tt-video" playsinline preload="metadata" muted></video>
+            </div>
+
+            <!-- Barra de Transporte e Ferramentas estilo TikTok Studio -->
+            <div class="tt-transport-bar">
+              <div class="tt-tool-group">
+                <button type="button" id="btnPlayPause" class="btn btn-mini btn-accent-soft" title="Play / Pause (Espaço)">▶ Play</button>
+                <button type="button" id="btnStepBack" class="btn btn-mini" title="Voltar 1 frame">◀ 1f</button>
+                <button type="button" id="btnStepFwd" class="btn btn-mini" title="Avançar 1 frame">1f ▶</button>
+                <span class="tt-sep"></span>
+                <button type="button" id="btnMarkIn" class="btn btn-mini" title="Marcar Início do descarte">[ Início</button>
+                <button type="button" id="btnMarkOut" class="btn btn-mini" title="Marcar Fim e bloquear trecho">] Fim &amp; Bloquear</button>
+              </div>
+              <div id="ttTimecode" class="tt-timecode">00:00:00 / 00:00:00</div>
+              <div class="tt-tool-group">
+                <button type="button" id="btnClearExclusions" class="btn btn-mini">Limpar</button>
+                <button type="button" id="btnSaveExclusions" class="btn btn-mini btn-accent-soft">Salvar Cortes</button>
+              </div>
+            </div>
+
+            <!-- Regua + Timeline interativa -->
+            <div id="exRuler" class="ex-ruler"></div>
+
+            <div id="exTrack" class="tt-track" title="Clique para navegar ou arraste para bloquear um trecho">
+              <div class="tt-track-bg"></div>
+              <div id="exGridLines" class="ex-grid-lines"></div>
+              <div id="exZonesLayer" class="ex-zones-layer"></div>
+              <div id="exDragBox" class="ex-drag-box" hidden></div>
+              <div id="exPlayhead" class="tt-playhead"><div class="tt-playhead-knob"></div></div>
+            </div>
+
+            <div id="exZonesChips" class="ex-zones-chips"></div>
+
+            <div class="ex-footer">
+              <div id="exStats" class="ex-stats">Duração Total: -- | Descartado: 00:00 | Aproveitável: --</div>
+              <span id="exMarkStatus" class="muted">Dica: arraste na barra para bloquear trechos ou clique para dar scrub no player.</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- CATEGORIA 3: FORMATO & ANIME -->
+        <section class="step-card tab-pane" data-pane="formato" hidden>
+          <div class="step-header">
+            <div>
+              <h2>Formato, Hardware &amp; Modo Anime</h2>
+              <p class="step-desc">Resolução (<code>4:5</code> ou <code>9:16</code>), limite de CPU e movimento A&rarr;B antes do recorte.</p>
             </div>
           </div>
 
           <div class="grid-3">
             <div class="field">
-              <label for="presetKey">Preset (Resolucao / Aspecto)</label>
+              <label for="presetKey">Preset (Resolução / Aspecto)</label>
               <select id="presetKey"></select>
             </div>
             <div class="field">
@@ -118,7 +187,7 @@
                 <option value="cover_smart">Preencher com recorte inteligente (preserva rosto)</option>
                 <option value="fit_soft_stretch">Preencher / esticamento leve (estilo 4:5)</option>
                 <option value="blur_pad">Manter quadro inteiro + fundo desfocado</option>
-                <option value="anime_pan">Modo Anime (Deslize A&rarr;B na Etapa 2 antes do crop)</option>
+                <option value="anime_pan">Modo Anime (Deslize A&rarr;B antes do crop)</option>
               </select>
             </div>
             <div class="field">
@@ -129,44 +198,44 @@
               <label for="priorityMode">Prioridade do processo (Windows)</label>
               <select id="priorityMode">
                 <option value="below_normal">Abaixo do Normal (Recomendado)</option>
-                <option value="idle">Ociosa / Minima (Ultra seguro)</option>
+                <option value="idle">Ociosa / Mínima (Ultra seguro)</option>
                 <option value="normal">Normal</option>
               </select>
             </div>
             <div class="field">
-              <label for="seedInput">Seed dos cortes (0 = aleatorio)</label>
+              <label for="seedInput">Seed dos cortes (0 = aleatório)</label>
               <input type="number" id="seedInput" min="0" value="0" />
             </div>
           </div>
 
           <div id="animeMotionPanel" class="anime-panel" hidden>
             <div class="anime-panel-head">
-              <span class="anime-tag">MOVIMENTO ANIME (ETAPA 2)</span>
-              <span class="muted">Desliza a janela de A ate B usando o contador exato ate o proximo corte, sem bordas pretas.</span>
+              <span class="anime-tag">MOVIMENTO ANIME</span>
+              <span class="muted">Desliza a janela de A até B até o próximo corte, sem bordas pretas.</span>
             </div>
             <div class="anime-panel-grid">
               <div class="anime-controls-col">
                 <div class="grid-2">
                   <div class="field">
-                    <label for="animeDirections">Direcoes (sem repetir seguidas)</label>
+                    <label for="animeDirections">Direções (sem repetir seguidas)</label>
                     <select id="animeDirections">
                       <option value="all">Todas (Esq/Dir, Cima/Baixo, Diagonais)</option>
                       <option value="cardinal">Cardeais (Esq/Dir, Cima/Baixo)</option>
-                      <option value="horizontal">So Horizontais (Esq&harr;Dir alternando)</option>
-                      <option value="vertical">So Verticais (Cima&harr;Baixo alternando)</option>
+                      <option value="horizontal">Só Horizontais (Esq&harr;Dir alternando)</option>
+                      <option value="vertical">Só Verticais (Cima&harr;Baixo alternando)</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label for="animeFrequency">Frequencia nos cortes</label>
+                    <label for="animeFrequency">Frequência nos cortes</label>
                     <select id="animeFrequency">
                       <option value="always">Sempre (em todos os cortes)</option>
                       <option value="alternating">Alternado (1 sim, 1 parado)</option>
-                      <option value="random_50">Aleatorio (~50% dos cortes)</option>
+                      <option value="random_50">Aleatório (~50% dos cortes)</option>
                       <option value="random_30">Sutil (~30% dos cortes)</option>
                     </select>
                   </div>
                   <div class="field">
-                    <label for="animeCurve">Curva do contador (0 &rarr; proximo corte)</label>
+                    <label for="animeCurve">Curva do contador (0 &rarr; próximo corte)</label>
                     <select id="animeCurve">
                       <option value="linear">Linear (velocidade constante)</option>
                       <option value="ease_out">Ease-out (arranque no beat)</option>
@@ -196,26 +265,25 @@
               <div class="anime-display-col">
                 <div class="anime-display-head">
                   <span id="animePhaseBadge" class="phase-pill">Ponto A (inicial)</span>
-                  <button type="button" id="btnAnimePreviewDir" class="btn btn-mini" title="Alternar direcao do preview">Dir: Esq &rarr; Dir</button>
+                  <button type="button" id="btnAnimePreviewDir" class="btn btn-mini" title="Alternar direção do preview">Dir: Esq &rarr; Dir</button>
                 </div>
                 <canvas id="animePanCanvas" class="anime-canvas" width="320" height="190"></canvas>
                 <div class="anime-display-foot">
                   <span>0% (Parado)</span>
                   <span id="animeTravelSummary">Percurso: A &rarr; B</span>
-                  <span>100% (Muito rapido)</span>
+                  <span>100% (Muito rápido)</span>
                 </div>
               </div>
             </div>
           </div>
         </section>
 
-        <!-- ETAPA 3 -->
-        <section class="step-card">
+        <!-- CATEGORIA 4: RITMO & VINHETA -->
+        <section class="step-card tab-pane" data-pane="ritmo" hidden>
           <div class="step-header">
-            <span class="step-badge">ETAPA 3</span>
             <div>
-              <h2>Ritmo dos Cortes, Anti-Corte Sujo e Vinheta</h2>
-              <p class="step-desc">Saltos aleatorios para partes diferentes do video, sincronizados ao SRT ou Kick.</p>
+              <h2>Ritmo dos Cortes, Anti-Corte Sujo &amp; Vinheta</h2>
+              <p class="step-desc">Saltos aleatórios sincronizados ao SRT/Kick, micro-bounces e vinheta global.</p>
             </div>
           </div>
 
@@ -225,20 +293,20 @@
               <select id="syncMode">
                 <option value="srt">Frases/versos do .srt (Projeto 2)</option>
                 <option value="kick">Pulsos do Kick/Beat (Projeto 1)</option>
-                <option value="hybrid">Hibrido (SRT + Kick nos intervalos)</option>
+                <option value="hybrid">Híbrido (SRT + Kick nos intervalos)</option>
                 <option value="fixed">Ritmo uniforme</option>
               </select>
             </div>
             <div class="field">
-              <label for="minCutDur">Corte minimo (s)</label>
+              <label for="minCutDur">Corte mínimo (s)</label>
               <input type="number" id="minCutDur" min="0.35" max="8" step="0.05" value="0.9" />
             </div>
             <div class="field">
-              <label for="maxCutDur">Corte maximo (s)</label>
+              <label for="maxCutDur">Corte máximo (s)</label>
               <input type="number" id="maxCutDur" min="0.8" max="12" step="0.1" value="3.4" />
             </div>
             <div class="field">
-              <label for="transitionMode">Transicao / Micro-bounce</label>
+              <label for="transitionMode">Transição / Micro-bounce</label>
               <select id="transitionMode">
                 <option value="cut_bounce">Corte seco limpo + micro-bounce</option>
                 <option value="xfade_micro">Crossfade leve (0.10s) + micro-bounce</option>
@@ -260,19 +328,18 @@
               Ativar anti-corte sujo (evita piscadas de cortes originais via cache JSON em <code>E:\cache</code>)
             </label>
             <div class="inline-inputs">
-              <label>Folga pos-corte (s) <input type="number" id="marginAfterCut" min="0.1" max="1.5" step="0.05" value="0.45" /></label>
-              <label>Folga pre-fim (s) <input type="number" id="marginBeforeCut" min="0.1" max="1.5" step="0.05" value="0.35" /></label>
+              <label>Folga pós-corte (s) <input type="number" id="marginAfterCut" min="0.1" max="1.5" step="0.05" value="0.45" /></label>
+              <label>Folga pré-fim (s) <input type="number" id="marginBeforeCut" min="0.1" max="1.5" step="0.05" value="0.35" /></label>
             </div>
           </div>
         </section>
 
-        <!-- ETAPA 4 -->
-        <section class="step-card">
+        <!-- CATEGORIA 5: LEGENDA & SPOTIFY -->
+        <section class="step-card tab-pane" data-pane="legenda" hidden>
           <div class="step-header">
-            <span class="step-badge">ETAPA 4</span>
             <div>
-              <h2>Direcao de Arte e Posicao da Legenda</h2>
-              <p class="step-desc">Tipografia, bounce, escala vertical e mapa visual exato de onde a legenda aparece.</p>
+              <h2>Legenda &amp; Identidade Spotify</h2>
+              <p class="step-desc">Tipografia, escala vertical até 4.00x, mapa de posição 3x3 e Outro/Overlay Spotify.</p>
             </div>
           </div>
 
@@ -286,7 +353,7 @@
             </div>
             <div class="field">
               <label for="subtitleScaleY">Escala vertical (<span id="scaleYVal">1.10</span>x)</label>
-              <input type="range" id="subtitleScaleY" min="0.85" max="1.45" step="0.05" value="1.10" />
+              <input type="range" id="subtitleScaleY" min="0.70" max="4.00" step="0.05" value="1.10" />
             </div>
             <div class="field">
               <label for="subtitleSizePct">Tamanho (% da largura)</label>
@@ -310,7 +377,7 @@
             <div class="sub-pos-map-col">
               <div class="sub-pos-title">Mapa de aonde a legenda vai ficar</div>
               <div class="pos-map-wrap">
-                <div id="subPosGrid" class="pos-grid-3x3" role="group" aria-label="Posicao da legenda 3x3">
+                <div id="subPosGrid" class="pos-grid-3x3" role="group" aria-label="Posição da legenda 3x3">
                   <button type="button" class="pos-cell" data-align="7" title="Topo Esquerda"></button>
                   <button type="button" class="pos-cell" data-align="8" title="Topo Centro"></button>
                   <button type="button" class="pos-cell" data-align="9" title="Topo Direita"></button>
@@ -323,78 +390,69 @@
                 </div>
                 <div class="pos-legend">
                   <div class="pos-legend-row"><span class="swatch swatch-red"></span> vermelho = onde fica</div>
-                  <div class="pos-legend-row"><span class="swatch swatch-white"></span> branco = onde nao fica</div>
+                  <div class="pos-legend-row"><span class="swatch swatch-white"></span> branco = onde não fica</div>
                 </div>
               </div>
               <label class="checkbox-label" style="margin-top: 12px;">
                 <input type="checkbox" id="subtitleLowercase" checked />
-                Forcar texto em caixa baixa (estilo minimalista)
+                Forçar texto em caixa baixa (estilo minimalista)
               </label>
             </div>
 
             <div class="sub-pos-preview-col">
-              <div class="sub-pos-title">Preview em verde da resolucao (<span id="previewResLabel">360x450 &bull; 4:5</span>)</div>
+              <div class="sub-pos-title">Preview em verde da resolução (<span id="previewResLabel">360x450 &bull; 4:5</span>)</div>
               <div id="subGreenPreview" class="green-preview-box">
                 <span id="subPreviewSample" class="green-preview-text">sua legenda aqui</span>
               </div>
             </div>
           </div>
-        </section>
 
-        <!-- ETAPA 5 -->
-        <section class="step-card">
-          <div class="step-header">
-            <span class="step-badge">ETAPA 5</span>
-            <div>
-              <h2>Identidade Visual e CTA Spotify</h2>
-              <p class="step-desc">Alterne entre 100% minimalista, encerramento final apos a ultima legenda ou overlay.</p>
-            </div>
-          </div>
-
-          <div class="grid-3">
-            <div class="field">
-              <label for="ctaMode">Modo de Identidade / CTA</label>
-              <select id="ctaMode">
-                <option value="off">Desligado (100% Minimalista — Projeto 2)</option>
-                <option value="outro">Encerramento Final (Outro — Projeto 1)</option>
-                <option value="overlay">Overlay Discreto (Topo durante o clipe)</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="ctaOutroTrigger">Quando iniciar a Outro</label>
-              <select id="ctaOutroTrigger">
-                <option value="after_last_srt">Assim que sumir a ultima legenda (.srt)</option>
-                <option value="fixed_end">Nos ultimos X segundos do video</option>
-              </select>
-            </div>
-            <div class="field">
-              <label for="ctaOutroDur">Duracao fixa / fallback Outro (s)</label>
-              <input type="number" id="ctaOutroDur" min="1.0" max="8" step="0.2" value="2.8" />
-            </div>
-            <div class="field">
-              <label for="coverFile">Capa da musica (<code>assets\</code>)</label>
-              <div class="inline-row">
-                <select id="coverFile"></select>
-                <label class="btn btn-mini upload-btn">+ Capa<input type="file" data-folder="assets" accept=".png,.jpg,.jpeg,.webp" hidden /></label>
+          <div class="sub-block">
+            <div class="grid-3">
+              <div class="field">
+                <label for="ctaMode">Modo de Identidade / CTA</label>
+                <select id="ctaMode">
+                  <option value="off">Desligado (100% Minimalista — Projeto 2)</option>
+                  <option value="outro">Encerramento Final (Outro — Projeto 1)</option>
+                  <option value="overlay">Overlay Discreto (Topo durante o clipe)</option>
+                </select>
               </div>
-            </div>
-            <div class="field">
-              <label for="trackTitle">Titulo da faixa</label>
-              <input type="text" id="trackTitle" placeholder="Ex.: 2am" />
-            </div>
-            <div class="field">
-              <label for="artistName">Artista</label>
-              <input type="text" id="artistName" placeholder="Ex.: Paminondo" />
-            </div>
-            <div class="field">
-              <label for="ctaText">Texto do CTA</label>
-              <input type="text" id="ctaText" value="Ouça no Spotify" />
+              <div class="field">
+                <label for="ctaOutroTrigger">Quando iniciar a Outro</label>
+                <select id="ctaOutroTrigger">
+                  <option value="after_last_srt">Assim que sumir a última legenda (.srt)</option>
+                  <option value="fixed_end">Nos últimos X segundos do vídeo</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="ctaOutroDur">Duração fixa / fallback Outro (s)</label>
+                <input type="number" id="ctaOutroDur" min="1.0" max="8" step="0.2" value="2.8" />
+              </div>
+              <div class="field">
+                <label for="coverFile">Capa da música (<code>assets\</code>)</label>
+                <div class="inline-row">
+                  <select id="coverFile"></select>
+                  <label class="btn btn-mini upload-btn">+ Capa<input type="file" data-folder="assets" accept=".png,.jpg,.jpeg,.webp" hidden /></label>
+                </div>
+              </div>
+              <div class="field">
+                <label for="trackTitle">Título da faixa</label>
+                <input type="text" id="trackTitle" placeholder="Ex.: 2am" />
+              </div>
+              <div class="field">
+                <label for="artistName">Artista</label>
+                <input type="text" id="artistName" placeholder="Ex.: Paminondo" />
+              </div>
+              <div class="field">
+                <label for="ctaText">Texto do CTA</label>
+                <input type="text" id="ctaText" value="Ouça no Spotify" />
+              </div>
             </div>
           </div>
         </section>
 
         <div class="submit-bar">
-          <button type="submit" id="btnRender" class="btn btn-primary">Renderizar Video</button>
+          <button type="submit" id="btnRender" class="btn btn-primary">Renderizar Vídeo</button>
           <button type="button" id="btnCancel" class="btn btn-danger" disabled>Cancelar</button>
         </div>
       </form>
@@ -418,13 +476,13 @@
             <span id="jobEta">ETA: --</span>
             <span class="muted">Isolado em E:\temp</span>
           </div>
-          <pre id="logBox" class="log-box">Aguardando configuracao...</pre>
+          <pre id="logBox" class="log-box">Aguardando configuração...</pre>
         </div>
 
         <div class="step-card monitor-card">
           <h2>Preview do Resultado</h2>
           <video id="previewPlayer" class="preview-video" controls playsinline></video>
-          <p id="previewInfo" class="muted">Nenhum video renderizado nesta sessao ainda.</p>
+          <p id="previewInfo" class="muted">Nenhum vídeo renderizado ainda.</p>
         </div>
 
         <div class="step-card monitor-card">
