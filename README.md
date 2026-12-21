@@ -41,3 +41,16 @@ não traz arquivo de licença — combinado aqui sob GPL-3.0 por decisão do don
 do fork. Fontes em `assets/fonts/` mantêm as licenças dos autores
 (ver `assets/fonts/README.md`); InterVariable sob SIL OFL 1.1
 (`ui/fonts/Inter-LICENSE.txt`).
+
+## Android (APK)
+
+O fork também roda no celular: Chaquopy embute o Python, o `server.py`
+sobe em `127.0.0.1:8765` dentro do app e a interface abre na WebView —
+mesmo código do desktop, dados no filesDir do app, ffmpeg/ffprobe
+arm64 dentro do APK. Build pelo GitHub Actions
+(`.github/workflows/build-android.yml`, manual ou tag `v*`), com a
+assinatura estável dos secrets `BEBEZAO_*` — mesmo `applicationId` e
+chave do Bebezão antigo, instala por cima. Local: `python
+packaging/prepare_android.py` + ffmpeg arm64 em
+`android/app/src/main/jniLibs/arm64-v8a/` (`libffmpeg.so`/`libffprobe.so`)
++ `./gradlew assembleDebug` em `android/`.
