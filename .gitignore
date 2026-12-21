@@ -11,6 +11,11 @@ assets/*
 !assets/fonts/*
 cache/*
 !cache/.gitkeep
+exclusions/*
+!exclusions/.gitkeep
+presets/*
+!presets/.gitkeep
+!presets/*.json
 temp/*
 !temp/.gitkeep
 

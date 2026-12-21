@@ -23,6 +23,8 @@ DIRS = {
     "cache_pycache": BASE_DIR / "cache" / "pycache",
     "cache_xdg": BASE_DIR / "cache" / "xdg",
     "cache_pip": BASE_DIR / "cache" / "pip",
+    "exclusions": BASE_DIR / "exclusions",
+    "presets": BASE_DIR / "presets",
     "temp": BASE_DIR / "temp",
     "renders": BASE_DIR / "renders",
     "scripts": BASE_DIR / "scripts",
