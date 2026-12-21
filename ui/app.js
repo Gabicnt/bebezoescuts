@@ -860,6 +860,7 @@ function collectNewParams() {
       pixelate: num("fxPixelate", 1), sharpness: num("fxSharpness"),
       grain: num("fxGrain"), flash: num("fxFlash"), jump: num("fxJump"),
       boom: num("fxBoom"), squash: num("fxSquash"),
+      dark: num("fxDark"), rgb: num("fxRgb"),
       shake: !!$("fxShake")?.checked, zoom: !!$("fxZoom")?.checked,
     },
     manual_x: num("manualX", 0.5), manual_y: num("manualY", 0.5),
@@ -905,9 +906,15 @@ function applyNewParams(s) {
   set("maxWordsChunk", s.max_words_chunk);
   const fx = s.effects || {};
   set("fxPixelate", fx.pixelate); set("fxSharpness", fx.sharpness);
-  set("fxGrain", fx.grain ?? fx.noise); set("fxFlash", fx.flash ?? (fx.flash_beat ? 50 : null));
-  set("fxJump", fx.jump ?? (fx.jump_cut ? 50 : null)); set("fxBoom", fx.boom ?? (fx.beat_boom ? 50 : null));
-  set("fxSquash", fx.squash); chk("fxShake", fx.shake); chk("fxZoom", fx.zoom);
+  set("fxGrain", fx.grain ?? fx.noise);
+  set("fxFlash", fx.flash ?? (fx.flash_beat ? Math.round((fx.flash_intensity ?? 0.18) / 0.36 * 100) : null));
+  set("fxJump", fx.jump ?? (fx.jump_cut ? Math.round(((fx.jump_factor ?? 2) - 1) * 50) : null));
+  set("fxBoom", fx.boom ?? (fx.beat_boom ? Math.round((fx.boom_intensity ?? 0.06) / 0.12 * 100) : null));
+  set("fxSquash", typeof fx.squash === "number" ? fx.squash
+    : fx.squash ? Math.round((fx.squash_intensity ?? 0.25) * 200) : null);
+  set("fxDark", fx.dark ?? (fx.dark_grade != null ? Math.round(fx.dark_grade * 100) : null));
+  set("fxRgb", fx.rgb ?? (fx.rgb_shift != null ? Math.round(fx.rgb_shift / 12 * 100) : null));
+  chk("fxShake", fx.shake); chk("fxZoom", fx.zoom);
   set("manualX", s.manual_x); set("manualY", s.manual_y);
   set("manualZoom", s.manual_zoom); set("manualStretch", s.manual_stretch);
   chk("yoloCenter", s.yolo_center);
@@ -1015,7 +1022,8 @@ function updateLivePreview() {
   const squash = num("fxSquash") / 100;
   bg.style.transform = `translate(${(0.5 - mx) * 18}%, ${(0.5 - my) * 18}%) scale(${zoom * (1 + squash * .12)}, ${zoom * stretch * (1 - squash * .12)})`;
   const pix = num("fxPixelate", 1);
-  bg.style.filter = `contrast(${1 + num("fxSharpness") / 160}) saturate(1.15)${pix > 1 ? ` blur(${Math.min(2.4, pix * .32)}px)` : ""}`;
+  const dark = num("fxDark") / 100;
+  bg.style.filter = `contrast(${1 + num("fxSharpness") / 160 + dark * .25}) brightness(${1 - dark * .28}) saturate(${1.15 - dark * .55})${pix > 1 ? ` blur(${Math.min(2.4, pix * .32)}px)` : ""}`;
   bg.classList.toggle("fx-shake", !!$("fxShake")?.checked);
   bg.classList.toggle("fx-boom", num("fxBoom") > 0);
   bg.classList.toggle("fx-jump", num("fxJump") > 0);

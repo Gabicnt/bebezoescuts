@@ -66,6 +66,10 @@ def _effects_from_preset(data: dict[str, Any]) -> dict[str, Any]:
         eff["sharpness"] = round(_clamp(_num("sharpness"), 0.0, 2.0), 3)
     if _num("noise") > 0:
         eff["noise"] = round(_clamp(_num("noise"), 0.0, 50.0), 1)
+    if _num("dark_grade") > 0:
+        eff["dark_grade"] = round(_clamp(_num("dark_grade"), 0.0, 1.0), 3)
+    if _num("rgb_shift") > 0:
+        eff["rgb_shift"] = int(_clamp(_num("rgb_shift"), 1, 24))
     if raw.get("flash_beat"):
         eff["flash_beat"] = True
         eff["flash_intensity"] = round(_clamp(_num("flash_intensity", 0.18), 0.0, 0.5), 3)
@@ -103,6 +107,7 @@ def _preset_cost(params: dict[str, Any], eff: dict[str, Any]) -> str:
     for key, label in (("pixelate", "pixelate"), ("beat_boom", "boom no beat"),
                        ("flash_beat", "flash no beat"), ("jump_cut", "jump cut"),
                        ("shake", "shake"), ("noise", "grão"),
+                       ("dark_grade", "grade escura"), ("rgb_shift", "RGB shift"),
                        ("sharpness", "nitidez"), ("squash", "squash")):
         if eff.get(key):
             score += 1
@@ -179,6 +184,12 @@ def _map_preset(slug: str, data: dict[str, Any]) -> dict[str, Any]:
         pos_pct = round(_clamp(margin_v / _REF_HEIGHT * 100.0, 2.0, 40.0), 1) \
             if position != "middle" else 14.0
 
+    try:
+        vignette = float(data.get("vignette_strength",
+                                  0.75 if "void" in slug else 0.45))
+    except (TypeError, ValueError):
+        vignette = 0.45
+
     params: dict[str, Any] = {
         "preset_key": preset_key,
         "preset_key_turbo": "9_16_turbo",
@@ -188,7 +199,7 @@ def _map_preset(slug: str, data: dict[str, Any]) -> dict[str, Any]:
         "max_cut_dur": max_cut,
         "framing_mode": "cover_smart",
         "transition_mode": "cut_bounce",
-        "vignette_strength": 0.75 if "void" in slug else 0.45,
+        "vignette_strength": round(_clamp(vignette, 0.0, 1.0), 3),
         "subtitle_font": str(style.get("font_name") or "Comic Sans MS"),
         "subtitle_size_pct": size_pct,
         "subtitle_scale_y": round(_clamp(scale_y, 0.7, 1.8), 3),

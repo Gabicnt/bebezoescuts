@@ -35,6 +35,59 @@ except Exception:  # noqa: BLE001
     _extras = None  # type: ignore[assignment]
 
 
+def _normalize_ui_effects(effects: dict[str, Any]) -> dict[str, Any]:
+    """Sliders da UI (0..100) -> chaves do ffmpeg_builder.
+
+    A UI manda grain/flash/jump/boom/squash/dark/rgb numericos; sem esta
+    traducao eles eram ignorados e o preset aplicado na tela nao chegava
+    ao render. Slider 50 = intensidade padrao do preset (flash 0.18,
+    boom 0.06, jump_factor 2.0). Chave explicita do preset ja traduzida
+    (flash_beat etc.) nao e sobrescrita por slider zerado.
+    """
+    eff = dict(effects)
+
+    def _num(key: str) -> float | None:
+        try:
+            return float(eff[key]) if eff.get(key) is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    grain = _num("grain")
+    if grain:
+        eff["noise"] = max(0.0, min(50.0, grain))
+    flash = _num("flash")
+    if flash:
+        eff["flash_beat"] = True
+        eff["flash_intensity"] = round(min(0.5, flash / 100 * 0.36), 3)
+    boom = _num("boom")
+    if boom:
+        eff["beat_boom"] = True
+        eff["boom_intensity"] = round(min(0.15, boom / 100 * 0.12), 4)
+    jump = _num("jump")
+    if jump:
+        eff["jump_cut"] = True
+        eff["jump_factor"] = round(1 + jump / 50, 3)
+    squash = eff.get("squash")
+    if isinstance(squash, (int, float)) and squash:
+        # Slider squash = esticar na vertical (compress_h), 100 -> 0.5.
+        eff["squash"] = "compress_h"
+        eff["squash_intensity"] = round(min(0.5, float(squash) / 200), 3)
+    elif not squash:
+        eff.pop("squash", None)
+    dark = _num("dark")
+    if dark:
+        eff["dark_grade"] = round(min(1.0, dark / 100), 3)
+    rgb = _num("rgb")
+    if rgb:
+        eff["rgb_shift"] = int(max(1, min(24, round(rgb / 100 * 12))))
+    sharp = _num("sharpness")
+    if sharp is not None and sharp > 2:  # slider 0..100 -> 0..2
+        eff["sharpness"] = round(min(2.0, sharp / 50), 3)
+    for ui_key in ("grain", "flash", "boom", "jump", "dark", "rgb"):
+        eff.pop(ui_key, None)
+    return eff
+
+
 def _sanitize_slug(name: str) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", name.strip()).strip("._-")
     return cleaned or "projeto"
@@ -297,6 +350,7 @@ def run_render_pipeline(
         for toggle in ("shake", "zoom", "beat_boom", "flash_beat", "jump_cut", "kinetic_lyric"):
             if params.get(toggle) is not None:
                 effects.setdefault(toggle, params[toggle])
+        effects = _normalize_ui_effects(effects)
 
         # Parametros basicos
         preset_key = params.get("preset_key", "4_5_turbo_360")

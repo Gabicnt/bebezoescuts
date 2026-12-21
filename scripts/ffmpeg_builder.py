@@ -303,7 +303,8 @@ def _build_effects_chain(
     """Cadeia de efeitos de fundo (antes da legenda: letra limpa).
 
     Chaves (formato dos presets do Bebezão): pixelate (int>1),
-    sharpness, noise, flash_beat/flash_intensity, beat_boom/
+    dark_grade (0..1), rgb_shift (px), sharpness, noise,
+    flash_beat/flash_intensity, beat_boom/
     boom_intensity, jump_cut/jump_factor, shake/shake_amplitude,
     squash/squash_intensity, zoom/zoom_amount. Sem efeito ativo
     devolve "" (comando idêntico ao original). Pulsos usam
@@ -398,6 +399,17 @@ def _build_effects_chain(
         parts.append(
             f"scale={small_w}:{small_h}:flags=neighbor,"
             f"scale={width}:{height}:flags=neighbor")
+
+    # Grade escura aesthetic: escurece, contraste sobe, cor dessatura.
+    grade = max(0.0, min(1.0, _num("dark_grade")))
+    if grade > 0:
+        parts.append(
+            f"eq=brightness={-0.10 * grade:.3f}:contrast={1 + 0.25 * grade:.3f}"
+            f":saturation={1 - 0.45 * grade:.3f}")
+    # Aberração cromática glitch (canais R/B deslocados em sentidos opostos).
+    rgb = int(max(0, min(24, _num("rgb_shift"))))
+    if rgb > 0:
+        parts.append(f"rgbashift=rh={rgb}:bh={-rgb}")
 
     # Nitidez antes do grão (senão o unsharp amplifica o ruído).
     sharp = max(0.0, min(2.0, _num("sharpness")))
