@@ -91,9 +91,9 @@ jobs:
       - name: Smoke profundo (health, aba Pro, 2a abertura, preset, render Pro)
         shell: pwsh
         run: |
-          python packaging/smoke_executable.py distebezao-cuts.exe --ffmpeg binfmpeg.exe --port 8019
+          python packaging/smoke_executable.py dist/bebezao-cuts.exe --ffmpeg bin/ffmpeg.exe --port 8019
           if ($LASTEXITCODE -ne 0) { throw 'smoke falhou' }
-          Copy-Item distebezao-cuts.exe bebezao-cuts-windows-x64.exe
+          Copy-Item dist/bebezao-cuts.exe bebezao-cuts-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: bebezao-cuts-windows-x64
