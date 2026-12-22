@@ -165,14 +165,16 @@ jobs:
       - name: Conferir aba Pro dentro do APK
         run: |
           python - <<'PY'
-          import zipfile
-          names = zipfile.ZipFile('bebezao-cuts-android-arm64.apk').namelist()
-          blob = ''
-          with zipfile.ZipFile('bebezao-cuts-android-arm64.apk') as z:
-              for n in names:
-                  if n.endswith(('index.html', 'app.js', 'pro_timeline.py')):
-                      blob += z.read(n).decode('utf-8', 'replace')
-          assert 'proSection' in blob and 'normalize_pro_timeline' in blob, names
+          import io, zipfile
+          with zipfile.ZipFile('bebezao-cuts-android-arm64.apk') as apk:
+              names = apk.namelist()
+              # Chaquopy empacota o app em assets/chaquopy/app.imy (zip).
+              inner = zipfile.ZipFile(io.BytesIO(apk.read('assets/chaquopy/app.imy')))
+              blob = b''
+              for n in inner.namelist():
+                  if n.endswith(('index.html', 'app.js', 'pro_timeline.py', 'pro_timeline.pyc')):
+                      blob += inner.read(n)
+          assert b'proSection' in blob and b'normalize_pro_timeline' in blob, names
           print('aba Pro no APK ok')
           PY
       - uses: actions/upload-artifact@v4
