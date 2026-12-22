@@ -389,7 +389,7 @@ class DentroDoSeuCoracaoPresetTest(unittest.TestCase):
         params = preset["params"]
         self.assertEqual(params["subtitle_mode"], "normal")
         self.assertTrue(params["subtitle_lowercase"])
-        self.assertEqual(params["subtitle_size_pct"], 4.63)
+        self.assertEqual(params["subtitle_size_pct"], 8.52)
         self.assertEqual(params["vignette_strength"], 0.0)
         self.assertEqual(params["effects"]["soft_lowres"], 4)
         self.assertEqual(params["effects"]["blur"], 5.0)
