@@ -365,7 +365,8 @@ def _build_effects_chain(
     """Cadeia de efeitos de fundo (antes da legenda: letra limpa).
 
     Chaves (formato dos presets do Bebezão): pixelate (int>1),
-    dark_grade (0..1), rgb_shift (px), sharpness, noise,
+    dark_grade/dream_grade/light_vignette (0..1), soft_lowres, blur,
+    rgb_shift (px), sharpness, noise,
     flash_beat/flash_intensity, beat_boom/
     boom_intensity, jump_cut/jump_factor, shake/shake_amplitude,
     squash/squash_intensity, zoom/zoom_amount. Sem efeito ativo
@@ -464,6 +465,40 @@ def _build_effects_chain(
         parts.append(
             f"scale={small_w}:{small_h}:flags=neighbor,"
             f"scale={width}:{height}:flags=neighbor")
+
+    # Baixa resolução suave (dreamy/lo-fi): reduz e amplia com bilinear,
+    # diferente do pixelate neighbor/PSX. Blur depois apaga detalhe fino.
+    soft_lowres = int(_num("soft_lowres", 1))
+    if soft_lowres > 1:
+        soft_lowres = min(8, soft_lowres)
+        small_w = max(2, (width // soft_lowres) // 2 * 2)
+        small_h = max(2, (height // soft_lowres) // 2 * 2)
+        parts.append(
+            f"scale={small_w}:{small_h}:flags=bilinear,"
+            f"scale={width}:{height}:flags=bilinear")
+    blur = max(0.0, min(30.0, _num("blur")))
+    if blur > 0:
+        parts.append(f"gblur=sigma={blur:.2f}:steps=2")
+
+    # Grade dreamy azul/verde: lava contraste, satura e empurra sombras
+    # p/ azul e meios-tons p/ verde/ciano (referência lyric lo-fi).
+    dream = max(0.0, min(1.0, _num("dream_grade")))
+    if dream > 0:
+        parts.append(
+            f"eq=brightness={0.045 * dream:.3f}:contrast={1 - 0.10 * dream:.3f}"
+            f":saturation={1 + 0.45 * dream:.3f},"
+            f"colorbalance=rs={-0.10 * dream:.3f}:gs={0.04 * dream:.3f}"
+            f":bs={0.22 * dream:.3f}:rm={-0.06 * dream:.3f}"
+            f":gm={0.10 * dream:.3f}:bm={0.10 * dream:.3f}"
+            f":rh={-0.04 * dream:.3f}:gh={0.05 * dream:.3f}"
+            f":bh={0.12 * dream:.3f}")
+
+    # Vinheta clara: inverte, aplica vinheta escura e inverte de volta,
+    # clareando bordas/cantos em vez de escurecer.
+    light_vig = max(0.0, min(1.0, _num("light_vignette")))
+    if light_vig > 0:
+        angle = 3.14159 * (0.10 + light_vig * 0.24)
+        parts.append(f"negate,vignette=angle={angle:.4f}:eval=init,negate")
 
     # Grade escura aesthetic: escurece, contraste sobe, cor dessatura.
     grade = max(0.0, min(1.0, _num("dark_grade")))

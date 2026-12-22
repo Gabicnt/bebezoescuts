@@ -1,0 +1,50 @@
+{
+  "name": "Dentro do seu coração — lyric dreamy azul/verde",
+  "description": "Lyric lo-fi dreamy da referência: fundo azul/verde lavado, baixa resolução suave, blur forte, vinheta clara nas bordas, grão leve e legenda branca pequena minúscula no centro. Sem flash, boom ou salto.",
+  "beat_sensitivity": 0.35,
+  "cut_mode": "scene",
+  "min_cut": 2.4,
+  "resolution": "9:16",
+  "shake": false,
+  "zoom": true,
+  "squash": "none",
+  "squash_intensity": 0.25,
+  "vignette_strength": 0.0,
+  "overlay": {
+    "artist": "",
+    "end": null,
+    "start": null,
+    "title": ""
+  },
+  "subtitle_style": {
+    "font_name": "Liberation Sans",
+    "font_size": 50,
+    "color": "#FFFFFF",
+    "outline_color": "#BFE8FF",
+    "highlight_color": "#FFFFFF",
+    "shadow_color": "#315B7A",
+    "outline": 2,
+    "shadow": 1,
+    "position": "middle",
+    "margin_v": 0,
+    "alignment": "center",
+    "max_chars_per_line": 28,
+    "max_words_per_chunk": 6,
+    "scale_x": 100,
+    "scale_y": 100
+  },
+  "effects": {
+    "fps": 30,
+    "soft_lowres": 4,
+    "blur": 5,
+    "dream_grade": 0.72,
+    "light_vignette": 0.55,
+    "rgb_shift": 2,
+    "noise": 10,
+    "zoom": true,
+    "zoom_amount": 0.05,
+    "flash_beat": false,
+    "beat_boom": false,
+    "jump_cut": false
+  }
+}

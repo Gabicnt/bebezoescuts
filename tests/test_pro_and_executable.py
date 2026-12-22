@@ -378,3 +378,28 @@ class AutoProjectTest(unittest.TestCase):
             self.assertFalse(result["params"]["effects"]["zoom"])
             # timeline gerada passa na validacao do render
             normalize_pro_timeline(pro)
+
+
+class DentroDoSeuCoracaoPresetTest(unittest.TestCase):
+    def test_preset_maps_dreamy_effects_and_lowercase_caption(self) -> None:
+        from scripts.extras import load_style_presets
+        from scripts.ffmpeg_builder import _build_effects_chain
+
+        preset = load_style_presets(ROOT / "presets")["dentro-do-seu-coracao"]
+        params = preset["params"]
+        self.assertEqual(params["subtitle_mode"], "normal")
+        self.assertTrue(params["subtitle_lowercase"])
+        self.assertEqual(params["subtitle_size_pct"], 4.63)
+        self.assertEqual(params["vignette_strength"], 0.0)
+        self.assertEqual(params["effects"]["soft_lowres"], 4)
+        self.assertEqual(params["effects"]["blur"], 5.0)
+        self.assertEqual(params["effects"]["dream_grade"], 0.72)
+        self.assertEqual(params["effects"]["light_vignette"], 0.55)
+
+        chain = _build_effects_chain(
+            params["effects"], [], [10.0], 1080, 1920, 10.0)
+        self.assertIn("scale=270:480:flags=bilinear", chain)
+        self.assertIn("gblur=sigma=5.00", chain)
+        self.assertIn("colorbalance=", chain)
+        self.assertIn("negate,vignette=", chain)
+        self.assertNotIn("flags=neighbor", chain)

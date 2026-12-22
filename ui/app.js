@@ -1388,7 +1388,13 @@ function updateLivePreview() {
   bg.style.transform = `translate(${(0.5 - mx) * 18}%, ${(0.5 - my) * 18}%) scale(${zoom * (1 + squash * .12)}, ${zoom * stretch * (1 - squash * .12)})`;
   const pix = num("fxPixelate", 1);
   const dark = num("fxDark") / 100;
-  bg.style.filter = `contrast(${1 + num("fxSharpness") / 160 + dark * .25}) brightness(${1 - dark * .28}) saturate(${1.15 - dark * .55})${pix > 1 ? ` blur(${Math.min(2.4, pix * .32)}px)` : ""}`;
+  const presetFx = stylePresets[currentStylePreset]?.params?.effects || {};
+  const dream = Number(presetFx.dream_grade || 0);
+  const softBlur = Number(presetFx.blur || 0) / 2 + (presetFx.soft_lowres > 1 ? presetFx.soft_lowres * .45 : 0);
+  bg.style.filter = `contrast(${1 + num("fxSharpness") / 160 + dark * .25 - dream * .10}) brightness(${1 - dark * .28 + dream * .05}) saturate(${1.15 - dark * .55 + dream * .45}) hue-rotate(${dream * 8}deg)${pix > 1 ? ` blur(${Math.min(2.4, pix * .32)}px)` : softBlur ? ` blur(${softBlur}px)` : ""}`;
+  box.style.boxShadow = presetFx.light_vignette
+    ? `inset 0 0 ${Math.round(45 + presetFx.light_vignette * 90)}px rgba(225,246,255,${0.35 + presetFx.light_vignette * .45})`
+    : "";
   bg.classList.toggle("fx-shake", !!$("fxShake")?.checked);
   bg.classList.toggle("fx-boom", num("fxBoom") > 0);
   bg.classList.toggle("fx-jump", num("fxJump") > 0);
@@ -1407,6 +1413,10 @@ function updateLivePreview() {
   txt.style.fontFamily = /\.(ttf|otf)$/i.test(fontChoice) ? '"Comic Sans MS", sans-serif' : `"${fontChoice}", sans-serif`;
   const fxOn = [];
   if (pix > 1) fxOn.push(`pixelate ${pix}x`);
+  if (presetFx.soft_lowres > 1) fxOn.push("baixa resolução suave");
+  if (presetFx.blur) fxOn.push("blur");
+  if (presetFx.dream_grade) fxOn.push("azul/verde");
+  if (presetFx.light_vignette) fxOn.push("vinheta clara");
   if (num("fxSharpness")) fxOn.push("nitidez");
   if (num("fxGrain")) fxOn.push("grão");
   if (num("fxFlash")) fxOn.push("flash");

@@ -66,6 +66,15 @@ def _effects_from_preset(data: dict[str, Any]) -> dict[str, Any]:
         eff["sharpness"] = round(_clamp(_num("sharpness"), 0.0, 2.0), 3)
     if _num("noise") > 0:
         eff["noise"] = round(_clamp(_num("noise"), 0.0, 50.0), 1)
+    soft_lowres = int(_num("soft_lowres", 1))
+    if soft_lowres > 1:
+        eff["soft_lowres"] = int(_clamp(soft_lowres, 2, 8))
+    if _num("blur") > 0:
+        eff["blur"] = round(_clamp(_num("blur"), 0.0, 30.0), 2)
+    if _num("dream_grade") > 0:
+        eff["dream_grade"] = round(_clamp(_num("dream_grade"), 0.0, 1.0), 3)
+    if _num("light_vignette") > 0:
+        eff["light_vignette"] = round(_clamp(_num("light_vignette"), 0.0, 1.0), 3)
     if _num("dark_grade") > 0:
         eff["dark_grade"] = round(_clamp(_num("dark_grade"), 0.0, 1.0), 3)
     if _num("rgb_shift") > 0:
@@ -91,6 +100,8 @@ def _effects_from_preset(data: dict[str, Any]) -> dict[str, Any]:
             eff["squash_intensity"] = 0.25
     if data.get("zoom", raw.get("zoom")):
         eff["zoom"] = True
+        if _num("zoom_amount") > 0:
+            eff["zoom_amount"] = round(_clamp(_num("zoom_amount"), 0.0, 0.35), 3)
     return eff
 
 
@@ -108,6 +119,9 @@ def _preset_cost(params: dict[str, Any], eff: dict[str, Any]) -> str:
                        ("flash_beat", "flash no beat"), ("jump_cut", "jump cut"),
                        ("shake", "shake"), ("noise", "grão"),
                        ("dark_grade", "grade escura"), ("rgb_shift", "RGB shift"),
+                       ("soft_lowres", "baixa resolução suave"), ("blur", "blur"),
+                       ("dream_grade", "grade azul/verde"),
+                       ("light_vignette", "vinheta clara"),
                        ("sharpness", "nitidez"), ("squash", "squash")):
         if eff.get(key):
             score += 1
