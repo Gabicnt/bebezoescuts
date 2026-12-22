@@ -1,0 +1,50 @@
+{
+  "name": "Evil me — capa estática quadrada lo-fi",
+  "description": "Da referência (vídeo-capa 1:1): imagem quadrada parada o vídeo inteiro, sem corte, zoom, flash ou legenda; baixa resolução suave, grão forte, nitidez crocante, grade escura e vinheta escura nos cantos. Título gótico vai na própria imagem.",
+  "beat_sensitivity": 0.2,
+  "cut_mode": "scene",
+  "min_cut": 10.0,
+  "resolution": "1:1",
+  "preset_key": "1_1_final",
+  "shake": false,
+  "zoom": false,
+  "squash": "none",
+  "squash_intensity": 0.25,
+  "vignette_strength": 0.65,
+  "overlay": {
+    "artist": "",
+    "end": null,
+    "start": null,
+    "title": ""
+  },
+  "subtitle_style": {
+    "subtitle_mode": "none",
+    "font_name": "Pirata One",
+    "font_size": 96,
+    "color": "#111111",
+    "outline_color": "#000000",
+    "highlight_color": "#111111",
+    "shadow_color": "#000000",
+    "outline": 2,
+    "shadow": 1,
+    "position": "top",
+    "margin_v": 60,
+    "alignment": "center",
+    "max_chars_per_line": 18,
+    "max_words_per_chunk": 3,
+    "scale_x": 100,
+    "scale_y": 100
+  },
+  "effects": {
+    "fps": 25,
+    "soft_lowres": 3,
+    "blur": 1,
+    "sharpness": 0.8,
+    "noise": 18,
+    "dark_grade": 0.25,
+    "zoom": false,
+    "flash_beat": false,
+    "beat_boom": false,
+    "jump_cut": false
+  }
+}

@@ -139,7 +139,7 @@ def _map_preset(slug: str, data: dict[str, Any]) -> dict[str, Any]:
     # Qualidade: final por padrão (aplicar estilo não rebaixa o render);
     # turbo só se o preset pedir explicitamente. preset_key_turbo vai
     # junto p/ a UI oferecer a prévia rápida do mesmo estilo.
-    if data.get("preset_key") in ("9_16_final", "9_16_turbo"):
+    if data.get("preset_key") in ("9_16_final", "9_16_turbo", "1_1_final", "4_5_final"):
         preset_key = str(data["preset_key"])
     elif data.get("turbo"):
         preset_key = "9_16_turbo"

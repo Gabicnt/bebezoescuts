@@ -89,6 +89,17 @@ QUALITY_PRESETS = {
         "audio_bitrate": "256k",
         "is_turbo": False,
     },
+    "1_1_final": {
+        "label": "1:1 Quadrado Final (1080x1080, 25/30fps)",
+        "aspect": "1:1",
+        "width": 1080,
+        "height": 1080,
+        "fps": 25,
+        "crf": 18,
+        "preset": "medium",
+        "audio_bitrate": "256k",
+        "is_turbo": False,
+    },
     "9_16_turbo": {
         "label": "9:16 Turbo Leve (720x1280, 24/30fps)",
         "aspect": "9:16",

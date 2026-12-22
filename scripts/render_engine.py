@@ -184,7 +184,7 @@ def _apply_style_preset(params: dict[str, Any], log: Callable[[str], None]) -> d
     if preset.get("cut_mode") == "beat":
         _default("sync_mode", "hybrid")
     resolution = str(preset.get("resolution") or "")
-    _default("preset_key", {"9:16": "9_16_final", "4:5": "4_5_final"}.get(resolution))
+    _default("preset_key", {"9:16": "9_16_final", "4:5": "4_5_final", "1:1": "1_1_final"}.get(resolution))
     overlay = preset.get("overlay") if isinstance(preset.get("overlay"), dict) else {}
     _default("track_title", overlay.get("title") or None)
     _default("artist_name", overlay.get("artist") or None)
