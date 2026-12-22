@@ -2,29 +2,45 @@
 
 Clique duplo: sobe o server local e abre o navegador na interface.
 Os dados (musicas/, brutos/, renders/, cache/, temp/) ficam numa pasta
-`bebezao-cuts-dados/` ao lado do executável — portátil, igual à pasta
-contida do Windows; se ali não der p/ escrever, cai p/ a pasta de
-dados do usuário. ui/, presets/ e assets/fonts/ embutidos são
-copiados p/ a pasta de dados na primeira abertura (ui sempre
-atualiza junto com o executável; presets/fontes só entram se
-faltarem, p/ não apagar ajuste do usuário). ffmpeg/ffprobe embutidos
-(bin/ dentro do onefile) são apontados via FFMPEG_BIN/FFPROBE_BIN.
+`bebezao-cuts-dados/` ao lado do executável — portátil; se ali não der
+p/ escrever, cai p/ a pasta de dados do usuário.
+
+Atualização de arquivos oficiais (presets/assets): um manifesto com
+SHA-256 do que foi semeado fica em `.bebezao-official-manifest.json`
+na pasta de dados. Arquivo oficial que o usuário não mexeu atualiza
+junto com o executável; arquivo mexido é preservado. Sem manifesto
+(instalação antiga), o arquivo diferente é guardado em
+`presets/.backup-<data>/` antes de atualizar — correção de preset
+chega sem apagar ajuste de ninguém. ui/ sempre atualiza.
+
+Startup: se já houver um Bebezão saudável na porta, reusa (abre o
+navegador e sai, sem matar processo nenhum); se a porta estiver com
+outro programa, tenta as próximas. O navegador só abre depois que
+/api/health responde.
 
 Uso: bebezao-cuts [--host 127.0.0.1] [--port 8765] [--no-browser]
      BEBEZAO_DATA_DIR=/caminho  (força a pasta de dados)
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
+import socket
 import sys
 import threading
+import time
+import urllib.error
+import urllib.request
 import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+
+MANIFEST_NAME = ".bebezao-official-manifest.json"
 
 
 def _resource_root() -> Path:
@@ -55,33 +71,145 @@ def _data_dir() -> Path:
     return ROOT
 
 
-def _seed(src: Path, dst: Path, overwrite: bool) -> None:
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(131072), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _seed_overwrite(src: Path, dst: Path) -> None:
     if not src.is_dir():
         return
     for item in src.rglob("*"):
         if not item.is_file() or "__pycache__" in item.parts:
             continue
         target = dst / item.relative_to(src)
-        if overwrite or not target.exists():
-            target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(item, target)
+
+
+def _seed_official(resources: Path, data: Path) -> dict[str, int]:
+    """Presets/assets oficiais com manifesto; devolve contadores."""
+    manifest_path = data / MANIFEST_NAME
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            manifest = {}
+    except (OSError, ValueError):
+        manifest = {}
+    had_manifest = bool(manifest)
+    counts = {"copied": 0, "updated": 0, "preserved": 0, "backed_up": 0}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for folder in ("presets", "assets"):
+        src_root = resources / folder
+        if not src_root.is_dir():
+            continue
+        for item in sorted(src_root.rglob("*")):
+            if not item.is_file() or "__pycache__" in item.parts:
+                continue
+            rel = f"{folder}/{item.relative_to(src_root).as_posix()}"
+            target = data / rel
+            bundled_hash = _sha256(item)
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
+                manifest[rel] = bundled_hash
+                counts["copied"] += 1
+                continue
+            current_hash = _sha256(target)
+            if current_hash == bundled_hash:
+                manifest[rel] = bundled_hash
+                continue
+            if had_manifest and manifest.get(rel) not in (None, current_hash):
+                # Usuário mexeu depois da semeadura: preserva o dele.
+                counts["preserved"] += 1
+                continue
+            if not had_manifest:
+                # Instalação antiga sem manifesto: guarda o arquivo
+                # atual antes de atualizar o oficial.
+                backup = data / folder / f".backup-{stamp}" / item.relative_to(src_root)
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(target, backup)
+                counts["backed_up"] += 1
             shutil.copy2(item, target)
+            manifest[rel] = bundled_hash
+            counts["updated"] += 1
+    try:
+        manifest_path.write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
+    return counts
 
 
-def _prepare() -> None:
+def _prepare() -> Path:
     resources = _resource_root()
     data = _data_dir()
     data.mkdir(parents=True, exist_ok=True)
     os.environ["BEBEZAO_DATA_DIR"] = str(data)
-    if resources != data:
-        _seed(resources / "ui", data / "ui", overwrite=True)
-        _seed(resources / "presets", data / "presets", overwrite=False)
-        _seed(resources / "assets", data / "assets", overwrite=False)
+    if resources.resolve() != data.resolve():
+        _seed_overwrite(resources / "ui", data / "ui")
+        counts = _seed_official(resources, data)
+        if counts["updated"] or counts["backed_up"] or counts["preserved"]:
+            print(
+                "Arquivos oficiais: "
+                f"{counts['updated']} atualizado(s), "
+                f"{counts['preserved']} ajuste(s) seu(s) preservado(s), "
+                f"{counts['backed_up']} backup(s) em presets/.backup-*"
+            )
     exe = ".exe" if os.name == "nt" else ""
     for var, name in (("FFMPEG_BIN", f"ffmpeg{exe}"),
                       ("FFPROBE_BIN", f"ffprobe{exe}")):
         bundled = resources / "bin" / name
         if bundled.is_file() and not os.environ.get(var):
             os.environ[var] = str(bundled)
+    return data
+
+
+def _health(host: str, port: int, timeout: float = 2.0) -> dict | None:
+    try:
+        with urllib.request.urlopen(
+            f"http://{host}:{port}/api/health", timeout=timeout
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    return data if isinstance(data, dict) and data.get("app") == "bebezao-cuts" else None
+
+
+def _port_free(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind((host, port))
+            return True
+        except OSError:
+            return False
+
+
+def _choose_port(host: str, wanted: int) -> tuple[int, bool]:
+    """(porta, reusar_instancia_existente)."""
+    if _health(host, wanted):
+        return wanted, True
+    for port in range(wanted, wanted + 30):
+        if _port_free(host, port):
+            return port, False
+    return wanted, False
+
+
+def _open_when_healthy(host: str, port: int) -> None:
+    for _ in range(60):
+        if _health(host, port, timeout=1.0):
+            webbrowser.open(f"http://{host}:{port}")
+            return
+        time.sleep(0.5)
+    print(
+        f"O Bebezão não respondeu em http://{host}:{port} em 30s. "
+        "Veja o erro acima nesta janela; feche e abra de novo."
+    )
 
 
 def main() -> None:
@@ -95,19 +223,36 @@ def main() -> None:
         raise SystemExit(yt_dlp_main())
 
     no_browser = "--no-browser" in sys.argv
-    sys.argv = [a for a in sys.argv if a != "--no-browser"]
-    port = 8765
-    for i, arg in enumerate(sys.argv):
-        if arg == "--port" and i + 1 < len(sys.argv):
+    argv = [a for a in sys.argv if a != "--no-browser"]
+    host, port = "127.0.0.1", 8765
+    for i, arg in enumerate(argv):
+        if arg == "--port" and i + 1 < len(argv):
             try:
-                port = int(sys.argv[i + 1])
+                port = int(argv[i + 1])
             except ValueError:
                 pass
+        if arg == "--host" and i + 1 < len(argv):
+            host = argv[i + 1]
 
-    _prepare()
+    data = _prepare()
+    chosen, reuse = _choose_port(host, port)
+    if reuse:
+        print(f"Bebezão Cuts já está rodando em http://{host}:{chosen}; reusando.")
+        if not no_browser:
+            webbrowser.open(f"http://{host}:{chosen}")
+        return
+    if chosen != port:
+        print(f"Porta {port} ocupada por outro programa; usando {chosen}.")
+        # Reescreve --port p/ o server subir na porta escolhida.
+        if "--port" in argv:
+            argv[argv.index("--port") + 1] = str(chosen)
+        else:
+            argv += ["--port", str(chosen)]
+    sys.argv = argv
+    print(f"Pasta de dados: {data}")
     if getattr(sys, "frozen", False) and not no_browser:
-        threading.Timer(
-            1.2, webbrowser.open, args=(f"http://127.0.0.1:{port}",)
+        threading.Thread(
+            target=_open_when_healthy, args=(host, chosen), daemon=True
         ).start()
 
     from scripts.server import main as server_main

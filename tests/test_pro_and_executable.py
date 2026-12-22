@@ -1,0 +1,205 @@
+"""Testes da Timeline Pro + correcoes do executavel (sem rede/render pesado)."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "packaging"))
+
+from scripts.ffmpeg_builder import _zoom_keyframe_expr, build_final_compose_command
+from scripts.pro_timeline import normalize_pro_timeline
+
+
+class ProTimelineTest(unittest.TestCase):
+    def test_overlap_rejected_and_clamps(self) -> None:
+        with self.assertRaises(ValueError):
+            normalize_pro_timeline(
+                {
+                    "enabled": True,
+                    "video_clips": [
+                        {"source": "a.mp4", "start": 0, "duration": 3},
+                        {"source": "b.mp4", "start": 2, "duration": 3},
+                    ],
+                }
+            )
+        pro = normalize_pro_timeline(
+            {
+                "enabled": True,
+                "video_clips": [
+                    {"source": "a.mp4", "start": 0, "duration": 3, "speed": 99}
+                ],
+                "zoom_keyframes": [
+                    {"time": 0, "value": 1},
+                    {"time": 3, "value": 9, "easing": "bogus"},
+                ],
+                "sfx": [{"source": "s.mp3", "start": 1, "duration": 1, "volume": 9}],
+                "captions": [{"start": 0, "end": 2, "text": "oi"}],
+            }
+        )
+        self.assertTrue(pro["enabled"])
+        self.assertEqual(pro["video_clips"][0]["speed"], 4.0)
+        self.assertEqual(pro["zoom_keyframes"][1]["value"], 3.0)
+        self.assertEqual(pro["zoom_keyframes"][1]["easing"], "linear")
+        self.assertEqual(pro["sfx"][0]["volume"], 2.0)
+        self.assertEqual(pro["duration"], 3.0)
+
+    def test_disabled_is_empty(self) -> None:
+        self.assertFalse(normalize_pro_timeline({"enabled": False})["enabled"])
+        self.assertFalse(normalize_pro_timeline(None)["enabled"])
+        self.assertFalse(normalize_pro_timeline({"enabled": True})["enabled"])
+
+    def test_zoom_expr_and_sfx_filter(self) -> None:
+        expr = _zoom_keyframe_expr(
+            [
+                {"time": 0, "value": 1.0, "easing": "linear"},
+                {"time": 2, "value": 1.5, "easing": "step"},
+                {"time": 4, "value": 1.2},
+            ]
+        )
+        self.assertIn("if(lt(t,2.000)", expr)
+        self.assertEqual(_zoom_keyframe_expr([{"time": 0, "value": 1.0}]), "")
+
+        cmd = build_final_compose_command(
+            ffmpeg_bin="ffmpeg",
+            concat_file=Path("concat.txt"),
+            segment_paths=[Path("seg_000.mp4")],
+            segment_durations=[4.0],
+            audio_path=Path("musica.mp3"),
+            audio_start=0,
+            total_duration=4.0,
+            ass_filename="subs.ass",
+            assets_dir=Path("assets"),
+            out_path=Path("out.mp4"),
+            width=360,
+            height=640,
+            fps=30,
+            crf=23,
+            preset="veryfast",
+            audio_bitrate="192k",
+            threads=2,
+            vignette_strength=0,
+            effects={
+                "pro_zoom_keyframes": [
+                    {"time": 0, "value": 1.0},
+                    {"time": 4, "value": 1.4},
+                ]
+            },
+            sfx_clips=[
+                {"path": Path("whoosh.mp3"), "start": 1.5, "duration": 0.8, "volume": 0.7}
+            ],
+        )
+        joined = " ".join(cmd)
+        self.assertIn("whoosh.mp3", joined)
+        self.assertIn("adelay=1500|1500", joined)
+        self.assertIn("amix=inputs=2", joined)
+        self.assertIn("[a_final]", cmd)
+        self.assertIn("eval=frame", joined)
+
+
+class WhisperExternalTest(unittest.TestCase):
+    def test_probe_and_transcribe_with_fake_module(self) -> None:
+        from scripts.whisper_external import _probe_python, transcribe_external
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "faster_whisper.py"
+            fake.write_text(
+                "class _W:\n"
+                "    start, end, word = 0.0, 0.5, ' oi'\n"
+                "class _Seg:\n"
+                "    start, end, text, words = 0.0, 0.5, 'oi', [_W()]\n"
+                "class WhisperModel:\n"
+                "    def __init__(self, *a, **k): pass\n"
+                "    def transcribe(self, *a, **k): return [_Seg()], None\n",
+                encoding="utf-8",
+            )
+            env = dict(os.environ)
+            env["PYTHONPATH"] = tmp + os.pathsep + env.get("PYTHONPATH", "")
+            old = os.environ.get("PYTHONPATH")
+            os.environ["PYTHONPATH"] = env["PYTHONPATH"]
+            try:
+                self.assertEqual(_probe_python(sys.executable), "faster-whisper")
+                words = transcribe_external(
+                    sys.executable, Path(tmp) / "a.wav", "pt", "oi", "tiny"
+                )
+            finally:
+                if old is None:
+                    os.environ.pop("PYTHONPATH", None)
+                else:
+                    os.environ["PYTHONPATH"] = old
+            self.assertEqual(words[0]["text"], " oi")
+
+
+class LauncherSeedTest(unittest.TestCase):
+    def test_official_preset_updates_and_preserves_user_edit(self) -> None:
+        import launcher
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = Path(tmp) / "res"
+            data = Path(tmp) / "data"
+            (resources / "presets").mkdir(parents=True)
+            (data / "presets").mkdir(parents=True)
+            (resources / "presets" / "yabujin.json").write_text('{"v":2}', encoding="utf-8")
+            (data / "presets" / "yabujin.json").write_text('{"v":1}', encoding="utf-8")
+
+            # Sem manifesto (instalacao antiga): atualiza + backup.
+            counts = launcher._seed_official(resources, data)
+            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"v":2}')
+            self.assertEqual(counts["backed_up"], 1)
+            self.assertTrue(list((data / "presets").glob(".backup-*/yabujin.json")))
+
+            # Usuario mexeu depois: preserva mesmo com oficial novo.
+            (data / "presets" / "yabujin.json").write_text('{"meu":1}', encoding="utf-8")
+            (resources / "presets" / "yabujin.json").write_text('{"v":3}', encoding="utf-8")
+            counts = launcher._seed_official(resources, data)
+            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"meu":1}')
+            self.assertEqual(counts["preserved"], 1)
+
+            # Nao mexeu (volta ao oficial semeado): atualiza.
+            (data / "presets" / "yabujin.json").write_text('{"v":2}', encoding="utf-8")
+            counts = launcher._seed_official(resources, data)
+            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"v":3}')
+            self.assertEqual(counts["updated"], 1)
+
+
+class RenderQueueTest(unittest.TestCase):
+    def test_queue_is_sequential(self) -> None:
+        os.environ.setdefault("BEBEZAO_DATA_DIR", tempfile.mkdtemp())
+        from scripts import server
+
+        order: list[str] = []
+        lock = threading.Lock()
+
+        def fake_runner(params, state, on_update=None):
+            with lock:
+                order.append(f"start:{params['project_name']}")
+            time.sleep(0.05)
+            state.status = "done"
+            with lock:
+                order.append(f"end:{params['project_name']}")
+
+        old = server.RENDER_RUNNER
+        server.RENDER_RUNNER = fake_runner
+        try:
+            a = server.enqueue_render({"project_name": "a"})
+            b = server.enqueue_render({"project_name": "b"})
+            deadline = time.time() + 5
+            while time.time() < deadline and b.status != "done":
+                time.sleep(0.02)
+            self.assertEqual(a.status, "done")
+            self.assertEqual(b.status, "done")
+            self.assertEqual(order, ["start:a", "end:a", "start:b", "end:b"])
+        finally:
+            server.RENDER_RUNNER = old
+
+
+if __name__ == "__main__":
+    unittest.main()

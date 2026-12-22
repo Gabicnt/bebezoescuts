@@ -1,4 +1,8 @@
-"""Servidor web local minimo (HTTP + SSE + streaming Range direto para E:\\) em Python padrao."""
+"""Servidor web local minimo (HTTP + SSE + streaming Range) em Python padrao.
+
+Dados ficam na pasta de dados (BEBEZAO_DATA_DIR ou raiz do projeto);
+nada aqui assume disco/letra fixa.
+"""
 
 from __future__ import annotations
 
@@ -14,8 +18,11 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 import uuid
+from collections import deque
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -43,8 +50,10 @@ from scripts.config import (
     ensure_directories_and_env,
 )
 from scripts.media_analyzer import load_video_exclusions, probe_media, save_video_exclusions
-from scripts.process_utils import cleanup_temp_dir
+from scripts.pro_timeline import normalize_pro_timeline, pro_summary
+from scripts.process_utils import cleanup_temp_dir, resolve_ffmpeg_binaries
 from scripts.render_engine import RenderJobState, run_render_pipeline
+from scripts.whisper_external import transcribe_external, whisper_info
 
 try:  # scripts/extras.py (port Bebezão): opcional, server sobe sem ele.
     from scripts import extras as _extras
@@ -54,6 +63,70 @@ except Exception:  # noqa: BLE001 - qualquer erro de import vira fallback honest
 JOBS: dict[str, RenderJobState] = {}
 JOBS_LOCK = threading.Lock()
 JOB_CONDITIONS: dict[str, threading.Condition] = {}
+INSTANCE_ID = uuid.uuid4().hex
+APP_VERSION = "1.6-dev"
+
+# Fila de render: um por vez (CPU/ffmpeg nao brigam), resto espera.
+RENDER_QUEUE: deque[tuple[str, dict[str, Any]]] = deque()
+RENDER_QUEUE_COND = threading.Condition()
+_RENDER_WORKER_STARTED = False
+# Indirecao p/ teste poder trocar o pipeline sem renderizar de verdade.
+RENDER_RUNNER = run_render_pipeline
+
+
+def _refresh_queue_positions() -> None:
+    for pos, (job_id, _params) in enumerate(RENDER_QUEUE, 1):
+        state = JOBS.get(job_id)
+        if state:
+            state.queue_position = pos
+
+
+def _render_worker() -> None:
+    while True:
+        with RENDER_QUEUE_COND:
+            while not RENDER_QUEUE:
+                RENDER_QUEUE_COND.wait()
+            job_id, params = RENDER_QUEUE.popleft()
+            _refresh_queue_positions()
+        with JOBS_LOCK:
+            state = JOBS.get(job_id)
+        if state is None:
+            continue
+        state.queue_position = 0
+        if state.cancel_requested:
+            state.status = "cancelled"
+            state.stage = "Cancelado na fila"
+            _notify_job(job_id)
+            continue
+        try:
+            RENDER_RUNNER(params, state, on_update=lambda _s: _notify_job(job_id))
+        except Exception:
+            pass  # estado ja carrega o erro
+        finally:
+            _notify_job(job_id)
+
+
+def enqueue_render(params: dict[str, Any]) -> RenderJobState:
+    global _RENDER_WORKER_STARTED
+    job_id = uuid.uuid4().hex[:10]
+    state = RenderJobState(
+        job_id=job_id,
+        project_name=str(params.get("project_name") or "sem nome")[:80],
+    )
+    cond = threading.Condition()
+    with JOBS_LOCK:
+        JOBS[job_id] = state
+        JOB_CONDITIONS[job_id] = cond
+    with RENDER_QUEUE_COND:
+        RENDER_QUEUE.append((job_id, params))
+        _refresh_queue_positions()
+        if not _RENDER_WORKER_STARTED:
+            _RENDER_WORKER_STARTED = True
+            threading.Thread(target=_render_worker, daemon=True, name="render-queue").start()
+        RENDER_QUEUE_COND.notify()
+    if state.queue_position > 1:
+        state.stage = f"Na fila (posicao {state.queue_position})"
+    return state
 
 # Estado do import do YouTube (um por vez, em thread).
 YT_LOCK = threading.Lock()
@@ -286,18 +359,29 @@ def _cues_to_srt(cues: list[dict[str, Any]]) -> str:
 
 
 def _whisper_backend() -> str | None:
-    if importlib.util.find_spec("faster_whisper") is not None:
-        return "faster-whisper"
-    if importlib.util.find_spec("whisper") is not None:
-        return "openai-whisper"
-    return None
+    return whisper_info()["backend"]
+
+
+def _binary_info(env_var: str, resolved: str) -> dict[str, Any]:
+    """ffmpeg/ffprobe resolvido de verdade (env embutido > PATH)."""
+    env_val = os.environ.get(env_var)
+    path = Path(resolved)
+    exists = path.is_file() if ("/" in resolved or "\\" in resolved) else shutil.which(resolved) is not None
+    return {
+        "ok": bool(exists),
+        "path": str(path) if exists else None,
+        "source": "env" if env_val else ("path" if exists else None),
+    }
 
 
 def _transcribe_words(audio_path: Path, language: str | None, prompt: str, model: str) -> list[dict[str, Any]]:
-    """Palavras com timestamp via faster-whisper/openai-whisper (opcional)."""
-    backend = _whisper_backend()
+    """Palavras com timestamp: Whisper interno ou do Python do sistema."""
+    info = whisper_info()
+    backend = info["backend"]
     if backend is None:
         raise RuntimeError("whisper-absent")
+    if info["source"] == "external":
+        return transcribe_external(info["python"], audio_path, language, prompt, model)
     words: list[dict[str, Any]] = []
     if backend == "faster-whisper":
         from faster_whisper import WhisperModel
@@ -375,8 +459,24 @@ class StudioHandler(BaseHTTPRequestHandler):
         if range_hdr and range_hdr.startswith("bytes="):
             spec = range_hdr.split("=", 1)[1].split(",")[0].strip()
             parts = spec.split("-", 1)
-            start = int(parts[0]) if parts[0] else 0
-            end = int(parts[1]) if len(parts) > 1 and parts[1] else size - 1
+            try:
+                if not parts[0] and len(parts) > 1 and parts[1]:
+                    # Range de sufixo: bytes=-500 = ultimos 500 bytes.
+                    start = max(0, size - int(parts[1]))
+                    end = size - 1
+                else:
+                    start = int(parts[0]) if parts[0] else 0
+                    end = int(parts[1]) if len(parts) > 1 and parts[1] else size - 1
+            except ValueError:
+                self.send_error(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE, "Range invalido")
+                return
+            if size == 0 or start >= size or end < start:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self._security_headers()
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
             start = max(0, min(start, size - 1))
             end = max(start, min(end, size - 1))
             length = end - start + 1
@@ -474,19 +574,56 @@ class StudioHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/health":
+            ffmpeg_bin, ffprobe_bin = resolve_ffmpeg_binaries()
+            ffmpeg_info = _binary_info("FFMPEG_BIN", ffmpeg_bin)
+            ffprobe_info = _binary_info("FFPROBE_BIN", ffprobe_bin)
+            whisper = whisper_info()
             self._send_json(
                 {
                     "ok": True,
                     "status": "ok",
+                    "app": "bebezao-cuts",
+                    "version": APP_VERSION,
+                    "instance_id": INSTANCE_ID,
+                    "pid": os.getpid(),
+                    "port": self.server.server_address[1],
                     "base_dir": str(DIRS["base"]),
-                    "ffmpeg": shutil.which("ffmpeg") is not None,
-                    "ffprobe": shutil.which("ffprobe") is not None,
+                    "data_dir": str(DIRS["base"]),
+                    "ffmpeg": ffmpeg_info["ok"],
+                    "ffprobe": ffprobe_info["ok"],
+                    "ffmpeg_detail": ffmpeg_info,
+                    "ffprobe_detail": ffprobe_info,
                     "extras": _extras is not None,
-                    "whisper": _whisper_backend(),
+                    "whisper": whisper["backend"],
+                    "whisper_detail": whisper,
                     "yt_dlp": importlib.util.find_spec("yt_dlp") is not None,
                     "style_presets": len(_load_style_presets()),
+                    "queue": len(RENDER_QUEUE),
                     "max_fps": MAX_FPS,
                     "max_upload_bytes": MAX_UPLOAD_BYTES,
+                }
+            )
+            return
+
+        if path == "/api/render/queue":
+            with JOBS_LOCK:
+                jobs = sorted(JOBS.values(), key=lambda s: s.started_at, reverse=True)[:30]
+            self._send_json(
+                {
+                    "ok": True,
+                    "jobs": [
+                        {
+                            "job_id": s.job_id,
+                            "project_name": s.project_name,
+                            "status": s.status,
+                            "stage": s.stage,
+                            "progress": round(s.progress, 1),
+                            "queue_position": s.queue_position,
+                            "output_url": s.output_url,
+                            "error": s.error,
+                        }
+                        for s in jobs
+                    ],
                 }
             )
             return
@@ -686,23 +823,16 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "JSON invalido"}, status=400)
                 return
 
-            job_id = uuid.uuid4().hex[:10]
-            state = RenderJobState(job_id=job_id)
-            cond = threading.Condition()
-            with JOBS_LOCK:
-                JOBS[job_id] = state
-                JOB_CONDITIONS[job_id] = cond
-
-            def _worker() -> None:
-                try:
-                    run_render_pipeline(params, state, on_update=lambda _s: _notify_job(job_id))
-                except Exception:
-                    pass
-                finally:
-                    _notify_job(job_id)
-
-            threading.Thread(target=_worker, daemon=True).start()
-            self._send_json({"job_id": job_id}, status=202)
+            try:
+                normalize_pro_timeline(params.get("pro_timeline"))
+            except ValueError as exc:
+                self._send_json({"error": str(exc)}, status=400)
+                return
+            state = enqueue_render(params)
+            self._send_json(
+                {"job_id": state.job_id, "queue_position": state.queue_position},
+                status=202,
+            )
             return
 
         if path.startswith("/api/jobs/") and path.endswith("/cancel"):
@@ -713,6 +843,15 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self._send_json({"error": "Job nao encontrado"}, status=404)
                 return
             state.cancel_requested = True
+            with RENDER_QUEUE_COND:
+                kept = [(j, p) for j, p in RENDER_QUEUE if j != job_id]
+                if len(kept) != len(RENDER_QUEUE):
+                    RENDER_QUEUE.clear()
+                    RENDER_QUEUE.extend(kept)
+                    _refresh_queue_positions()
+                    state.status = "cancelled"
+                    state.stage = "Cancelado na fila"
+                    state.queue_position = 0
             state.add_log("Solicitacao de cancelamento recebida...")
             _notify_job(job_id)
             self._send_json({"ok": True})
@@ -791,6 +930,16 @@ class StudioHandler(BaseHTTPRequestHandler):
             self._send_json({"ok": True, "user_presets": _load_user_presets()})
             return
 
+        if path == "/api/pro/validate":
+            try:
+                body = self._read_json_body()
+                pro = normalize_pro_timeline(body.get("pro_timeline", body))
+            except (json.JSONDecodeError, ValueError) as exc:
+                self._send_json({"error": str(exc) or "Timeline Pro invalida"}, status=400)
+                return
+            self._send_json({"ok": True, "summary": pro_summary(pro), "pro_timeline": pro})
+            return
+
         if path == "/api/lyrics/sync":
             self._post_lyrics_sync()
             return
@@ -828,8 +977,9 @@ class StudioHandler(BaseHTTPRequestHandler):
         if _whisper_backend() is None:
             self._send_json(
                 {
-                    "error": "Whisper nao instalado neste PC. Instale com: pip install faster-whisper "
-                    "(ou pip install openai-whisper) e tente de novo. Nada foi gerado."
+                    "error": "Whisper nao encontrado neste PC (nem no executavel, nem no Python "
+                    "do sistema). Instale com: pip install faster-whisper e tente de novo. "
+                    "Nada foi gerado."
                 },
                 status=501,
             )
@@ -1019,24 +1169,20 @@ class StudioHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = False
 
 
-def _stop_previous_server() -> None:
-    """Encerra instancia anterior do server.py para evitar processo antigo segurando a porta 8765."""
-    pid_file = DIRS["cache"] / "server.pid"
-    if pid_file.exists():
-        try:
-            old_pid = int(pid_file.read_text(encoding="utf-8").strip())
-            if old_pid > 0 and old_pid != os.getpid():
-                if os.name == "nt":
-                    subprocess.run(
-                        ["taskkill", "/F", "/T", "/PID", str(old_pid)],
-                        capture_output=True,
-                        check=False,
-                    )
-                else:
-                    os.kill(old_pid, 15)
-                time.sleep(0.4)
-        except (ValueError, OSError):
-            pass
+def _existing_instance(host: str, port: int) -> dict[str, Any] | None:
+    """Health de um Bebezão ja rodando em host:port, ou None.
+
+    Nunca mata processo por PID (PID reusado = processo alheio): quem
+    decide reusar/trocar de porta e o launcher, com esta prova.
+    """
+    try:
+        with urllib.request.urlopen(
+            f"http://{host}:{port}/api/health", timeout=2
+        ) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except (OSError, ValueError, urllib.error.URLError):
+        return None
+    return data if isinstance(data, dict) and data.get("app") == "bebezao-cuts" else None
 
 
 def main() -> None:
@@ -1047,21 +1193,48 @@ def main() -> None:
 
     ensure_directories_and_env()
     cleanup_temp_dir()
-    _stop_previous_server()
+
+    try:
+        server = StudioHTTPServer((args.host, args.port), StudioHandler)
+    except OSError as exc:
+        existing = _existing_instance(args.host, args.port)
+        if existing:
+            print(
+                f"Bebezão Cuts ja esta rodando em http://{args.host}:{args.port} "
+                f"(PID {existing.get('pid')}); nada foi encerrado."
+            )
+            return
+        raise SystemExit(
+            f"Porta {args.port} ocupada por outro programa ({exc}). "
+            "Feche esse programa ou rode com --port OUTRA_PORTA."
+        ) from exc
 
     pid_file = DIRS["cache"] / "server.pid"
-    pid_file.write_text(str(os.getpid()), encoding="utf-8")
-
-    server = StudioHTTPServer((args.host, args.port), StudioHandler)
-    print(f"BebezaoCUTS rodando em http://{args.host}:{args.port} (PID {os.getpid()})")
-    print(f"Raiz: {DIRS['base']} | TEMP/Cache isolados em E:\\")
+    pid_file.write_text(
+        json.dumps(
+            {
+                "pid": os.getpid(),
+                "port": args.port,
+                "instance_id": INSTANCE_ID,
+                "started_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    print(f"Bebezão Cuts rodando em http://{args.host}:{args.port} (PID {os.getpid()})")
+    print(f"Pasta de dados: {DIRS['base']}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         print("\nEncerrando servidor...")
     finally:
         server.server_close()
-        pid_file.unlink(missing_ok=True)
+        try:
+            saved = json.loads(pid_file.read_text(encoding="utf-8"))
+            if saved.get("instance_id") == INSTANCE_ID:
+                pid_file.unlink(missing_ok=True)
+        except (OSError, ValueError):
+            pass
 
 
 if __name__ == "__main__":

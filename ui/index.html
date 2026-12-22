@@ -13,11 +13,11 @@
       <img class="brand-logo" src="/logo-bebezao-cuts.png" alt="Bebezão Cuts" />
       <div>
         <h1>Bebezão Cuts</h1>
-        <p class="subtitle">Motor 100% local em <code>E:\BebezaoCUTS</code> &bull; Zero disco C:</p>
+        <p class="subtitle">Motor 100% local &bull; dados em <code id="dataDirLabel">pasta de dados</code></p>
       </div>
     </div>
     <div class="topbar-actions">
-      <span id="diskBadge" class="badge badge-info">E:\ livre: -- GB</span>
+      <span id="diskBadge" class="badge badge-info">Livre: -- GB</span>
       <button type="button" id="btnRefresh" class="btn btn-ghost">Atualizar Pastas</button>
       <button type="button" id="btnOpenRenders" class="btn btn-ghost">Abrir renders\</button>
       <button type="button" id="btnClearCache" class="btn btn-ghost" title="Limpa cache de cenas, audio e temp">Limpar Cache</button>
@@ -32,7 +32,7 @@
         <button type="button" id="btnProfileP1" class="btn btn-pill">9:16 Turbo + CTA</button>
         <button type="button" id="btnProfileAnime" class="btn btn-pill btn-pill-anime">Modo Anime (A&rarr;B)</button>
         <div class="user-presets-bar">
-          <select id="userPresetSelect" title="Meus presets salvos em E:\BebezaoCUTS\presets\"></select>
+          <select id="userPresetSelect" title="Meus presets salvos na pasta de dados"></select>
           <button type="button" id="btnApplyPreset" class="btn btn-mini btn-accent-soft" title="Aplicar todas as configuracoes do preset">Aplicar</button>
           <button type="button" id="btnSavePreset" class="btn btn-mini">Salvar Preset</button>
           <button type="button" id="btnDeletePreset" class="btn btn-mini" title="Excluir arquivo do preset">Excluir</button>
@@ -205,6 +205,96 @@
         </section>
 
         
+        <section class="step-card" id="proSection">
+          <div class="step-header">
+            <div>
+              <h2>Pro — Timeline multitrilha</h2>
+              <p class="step-desc">Clipes na mão, legenda, zoom por keyframes e SFX. Ligada, ela manda no render; desligada, vale o automático de sempre.</p>
+            </div>
+            <label class="checkbox-label pro-toggle"><input type="checkbox" id="proEnabled" /> Usar Timeline Pro</label>
+          </div>
+
+          <div id="proBody" hidden>
+            <div class="pro-preview-wrap">
+              <video id="proPreview" class="pro-preview" playsinline preload="metadata" muted></video>
+              <div id="proPreviewCaption" class="pro-preview-caption" hidden></div>
+              <div class="pro-transport">
+                <button type="button" id="proPlay" class="btn btn-mini btn-accent-soft">▶ Play</button>
+                <button type="button" id="proStop" class="btn btn-mini">■</button>
+                <span id="proTime" class="tt-timecode">00:00.0 / 00:00.0</span>
+                <span id="proZoomReadout" class="badge badge-info">zoom 1.00x</span>
+              </div>
+            </div>
+
+            <div class="pro-toolbar">
+              <select id="proRawSelect" aria-label="Vídeo bruto p/ adicionar"></select>
+              <button type="button" id="proAddClip" class="btn btn-mini">+ Clipe</button>
+              <button type="button" id="proAutoCuts" class="btn btn-mini">Cortes automáticos</button>
+              <button type="button" id="proAddCaption" class="btn btn-mini">+ Legenda</button>
+              <button type="button" id="proAddKeyframe" class="btn btn-mini">◆ Keyframe zoom</button>
+              <select id="proSfxSelect" aria-label="Áudio p/ SFX"></select>
+              <button type="button" id="proAddSfx" class="btn btn-mini">+ SFX</button>
+              <button type="button" id="proSplit" class="btn btn-mini">✂ Dividir no playhead</button>
+              <button type="button" id="proDuplicate" class="btn btn-mini">Duplicar</button>
+              <button type="button" id="proDelete" class="btn btn-mini btn-danger-soft">Apagar</button>
+              <label class="checkbox-label"><input type="checkbox" id="proSnap" checked /> Snap</label>
+              <label class="pro-zoomctl">Zoom timeline
+                <input type="range" id="proPxPerSec" min="14" max="160" step="2" value="48" />
+              </label>
+            </div>
+
+            <div class="pro-timeline-scroll" id="proScroll">
+              <div class="pro-timeline" id="proTimeline">
+                <div class="pro-row pro-ruler-row">
+                  <div class="pro-track-label">Tempo</div>
+                  <div class="pro-lane pro-ruler" id="proRuler"></div>
+                </div>
+                <div class="pro-row">
+                  <div class="pro-track-label">V1 · Vídeo</div>
+                  <div class="pro-lane" id="proLaneVideo" data-lane="video"></div>
+                </div>
+                <div class="pro-row">
+                  <div class="pro-track-label">Legenda</div>
+                  <div class="pro-lane" id="proLaneCaption" data-lane="caption"></div>
+                </div>
+                <div class="pro-row">
+                  <div class="pro-track-label">Zoom ◆</div>
+                  <div class="pro-lane pro-lane-kf" id="proLaneZoom" data-lane="zoom"></div>
+                </div>
+                <div class="pro-row">
+                  <div class="pro-track-label">SFX</div>
+                  <div class="pro-lane" id="proLaneSfx" data-lane="sfx"></div>
+                </div>
+                <div class="pro-playhead" id="proPlayhead"><div class="tt-playhead-knob"></div></div>
+              </div>
+            </div>
+
+            <div class="pro-inspector" id="proInspector">
+              <p class="muted" id="proInspectorEmpty">Selecione um clipe, legenda, keyframe ou SFX p/ editar. Arraste p/ mover, borda direita p/ durar mais.</p>
+              <div class="grid-3" id="proInspectorFields" hidden>
+                <div class="field"><label for="proInspLabel">Nome/texto</label><input type="text" id="proInspLabel" /></div>
+                <div class="field"><label for="proInspStart">Início (s)</label><input type="number" id="proInspStart" min="0" step="0.1" /></div>
+                <div class="field"><label for="proInspDuration">Duração (s)</label><input type="number" id="proInspDuration" min="0.1" step="0.1" /></div>
+                <div class="field" data-insp="video"><label for="proInspSourceStart">Começa no bruto (s)</label><input type="number" id="proInspSourceStart" min="0" step="0.1" /></div>
+                <div class="field" data-insp="video"><label for="proInspSpeed">Velocidade (x)</label><input type="number" id="proInspSpeed" min="0.25" max="4" step="0.05" /></div>
+                <div class="field" data-insp="zoom"><label for="proInspZoom">Zoom (x)</label><input type="number" id="proInspZoom" min="1" max="3" step="0.05" /></div>
+                <div class="field" data-insp="zoom"><label for="proInspEasing">Curva até o próximo</label>
+                  <select id="proInspEasing"><option value="linear">Linear</option><option value="ease_in_out">Suave</option><option value="step">Seco (step)</option></select></div>
+                <div class="field" data-insp="sfx"><label for="proInspVolume">Volume SFX</label><input type="number" id="proInspVolume" min="0" max="2" step="0.05" /></div>
+              </div>
+            </div>
+
+            <div class="pro-queue">
+              <div class="monitor-head">
+                <h3>Fila de render</h3>
+                <button type="button" id="proEnqueue" class="btn btn-mini btn-accent-soft">+ Adicionar render atual à fila</button>
+              </div>
+              <ul id="proQueueList" class="render-list"><li class="muted">Fila vazia. Um render por vez; o resto espera aqui.</li></ul>
+            </div>
+            <p class="muted" id="proMsg" aria-live="polite"></p>
+          </div>
+        </section>
+
         <section class="step-card">
           <div class="step-header">
             <div>
@@ -399,7 +489,7 @@
           <div class="anti-cut-row">
             <label class="checkbox-label">
               <input type="checkbox" id="antiDirtyCut" checked />
-              Ativar anti-corte sujo (evita piscadas de cortes originais via cache JSON em <code>E:\cache</code>)
+              Ativar anti-corte sujo (evita piscadas de cortes originais via cache local)
             </label>
             <div class="inline-inputs">
               <label>Folga pós-corte (s) <input type="number" id="marginAfterCut" min="0.1" max="1.5" step="0.05" value="0.45" /></label>
@@ -613,7 +703,7 @@
           </div>
           <div class="meta-line">
             <span id="jobEta">ETA: --</span>
-            <span class="muted">Isolado em E:\temp</span>
+            <span class="muted">Temp/cache na pasta de dados</span>
           </div>
           <pre id="logBox" class="log-box">Aguardando configuração...</pre>
         </div>
@@ -635,6 +725,7 @@
   <nav id="tabBar" class="tab-bar" aria-label="Seções">
     <button type="button" data-tab="stepsPanel">Etapas</button>
     <button type="button" data-tab="lyricsSection">Letra</button>
+    <button type="button" data-tab="proSection">Pro</button>
     <button type="button" data-tab="livePreviewCard">Preview</button>
     <button type="button" data-tab="renderMonitorCard">Render</button>
   </nav>

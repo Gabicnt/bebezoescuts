@@ -112,7 +112,9 @@ async function loadLibrary() {
   const res = await fetch("/api/library");
   const data = await res.json();
 
-  $("diskBadge").textContent = `E:\\ livre: ${data.disk_free_gb} GB | CPUs: ${data.cpu_count}`;
+  $("diskBadge").textContent = `Livre: ${data.disk_free_gb} GB | CPUs: ${data.cpu_count}`;
+  if ($("dataDirLabel") && data.base_dir) $("dataDirLabel").textContent = data.base_dir;
+  if (typeof proOnLibrary === "function") proOnLibrary(data);
   if (!$("threadsInput").dataset.touched) {
     $("threadsInput").value = data.default_threads;
   }
@@ -147,7 +149,7 @@ async function loadLibrary() {
   const prevChecked = new Set([...rawList.querySelectorAll("input:checked")].map((i) => i.value));
   rawList.innerHTML = "";
   if (!data.raw_videos.length) {
-    rawList.innerHTML = '<span class="muted">Coloque videos em E:\\BebezaoCUTS\\brutos\\ ou envie acima.</span>';
+    rawList.innerHTML = '<span class="muted">Coloque vídeos na pasta brutos/ dos dados ou envie acima.</span>';
   } else {
     for (const v of data.raw_videos) {
       const lbl = document.createElement("label");
@@ -756,7 +758,7 @@ async function saveCurrentExclusions() {
     const data = await res.json();
     exState.ranges = data.exclusions || [];
     renderExclusionZones();
-    $("exMarkStatus").textContent = `Salvo em E:\\BebezaoCUTS\\exclusions\\${data.file}!`;
+    $("exMarkStatus").textContent = `Salvo em exclusions/${data.file}!`;
     $("logBox").textContent += `\n[OK] Exclusões de "${exState.video}" salvas.`;
     loadLibrary();
   }
@@ -838,7 +840,7 @@ document.addEventListener("DOMContentLoaded", () => {
     b.addEventListener("pointerdown", () => { b.classList.add("holding"); b.textContent = "Segure pra limpar…";
       t = setTimeout(async () => { cancel();
         await fetch("/api/clear-cache", { method: "POST" });
-        $("logBox").textContent += "\n[OK] Cache e temp limpos em E:\\BebezaoCUTS.";
+        $("logBox").textContent += "\n[OK] Cache e temp limpos.";
         if (typeof schedulePlan === "function") schedulePlan(); }, 800); });
     ["pointerup", "pointerleave", "pointercancel"].forEach((e) => b.addEventListener(e, cancel));
   })();
@@ -966,7 +968,7 @@ function applyUserPreset(name) {
       userPresets = data.user_presets || {};
       setSelectOptions($("userPresetSelect"), Object.keys(userPresets), "Meus Presets Salvos...");
       $("userPresetSelect").value = clean;
-      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo em E:\\BebezaoCUTS\\presets.json.`;
+      $("logBox").textContent += `\n[OK] Preset "${clean}" salvo na pasta de dados.`;
     }
   };
   $("btnDeletePreset").onclick = async () => {
@@ -1010,52 +1012,7 @@ function applyUserPreset(name) {
 
   $("renderForm").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const rawVideos = [...$("rawVideosList").querySelectorAll("input:checked")].map((cb) => cb.value);
-    const payload = {
-      audio_file: $("audioFile").value,
-      srt_file: $("srtFile").value,
-      kick_file: $("kickFile").value,
-      project_name: $("projectName").value,
-      audio_start: Number($("audioStart").value),
-      target_duration: Number($("targetDuration").value),
-      raw_videos: rawVideos,
-      preset_key: $("presetKey").value,
-      fps: Number($("fpsSelect").value),
-      framing_mode: $("framingMode").value,
-      anime_directions: $("animeDirections").value,
-      anime_frequency: $("animeFrequency").value,
-      anime_curve: $("animeCurve").value,
-      anime_overscan: Number($("animeOverscan").value),
-      anime_speed_pct: Number($("animeSpeedPct").value),
-      threads: Number($("threadsInput").value),
-      priority_mode: $("priorityMode").value,
-      seed: Number($("seedInput").value),
-      sync_mode: $("syncMode").value,
-      min_cut_dur: Number($("minCutDur").value),
-      max_cut_dur: Number($("maxCutDur").value),
-      transition_mode: $("transitionMode").value,
-      micro_bounce_ms: Number($("microBounceMs").value),
-      vignette_strength: Number($("vignetteStrength").value),
-      anti_dirty_cut: $("antiDirtyCut").checked,
-      margin_after_cut: Number($("marginAfterCut").value),
-      margin_before_cut: Number($("marginBeforeCut").value),
-      subtitle_font: $("subtitleFont").value,
-      subtitle_lowercase: $("subtitleLowercase").checked,
-      subtitle_size_pct: Number($("subtitleSizePct").value),
-      subtitle_scale_y: Number($("subtitleScaleY").value),
-      subtitle_pos_pct: Number($("subtitlePosPct").value),
-      subtitle_alignment: selectedAlignment,
-      subtitle_bounce_ms: Number($("subtitleBounceMs").value),
-      subtitle_fade_out_ms: Number($("subtitleFadeOutMs").value),
-      cta_mode: $("ctaMode").value,
-      cta_outro_trigger: $("ctaOutroTrigger").value,
-      cover_file: $("coverFile").value,
-      track_title: $("trackTitle").value,
-      artist_name: $("artistName").value,
-      cta_text: $("ctaText").value,
-      cta_outro_dur: Number($("ctaOutroDur").value),
-      ...collectNewParams(),
-    };
+    const payload = collectRenderPayload();
 
     $("btnRender").disabled = true;
     $("logBox").textContent = "Iniciando job de render...";
@@ -1225,7 +1182,60 @@ function collectNewParams() {
   const subs = readSubsTable();
   if (subs.length) p.subtitles = subs;
   if (savedSrtFile) p.saved_srt_file = savedSrtFile;
+  if (typeof proPayload === "function") {
+    const pro = proPayload();
+    if (pro) p.pro_timeline = pro;
+  }
   return p;
+}
+
+function collectRenderPayload() {
+  const rawVideos = [...$("rawVideosList").querySelectorAll("input:checked")].map((cb) => cb.value);
+  return {
+    audio_file: $("audioFile").value,
+    srt_file: $("srtFile").value,
+    kick_file: $("kickFile").value,
+    project_name: $("projectName").value,
+    audio_start: Number($("audioStart").value),
+    target_duration: Number($("targetDuration").value),
+    raw_videos: rawVideos,
+    preset_key: $("presetKey").value,
+    fps: Number($("fpsSelect").value),
+    framing_mode: $("framingMode").value,
+    anime_directions: $("animeDirections").value,
+    anime_frequency: $("animeFrequency").value,
+    anime_curve: $("animeCurve").value,
+    anime_overscan: Number($("animeOverscan").value),
+    anime_speed_pct: Number($("animeSpeedPct").value),
+    threads: Number($("threadsInput").value),
+    priority_mode: $("priorityMode").value,
+    seed: Number($("seedInput").value),
+    sync_mode: $("syncMode").value,
+    min_cut_dur: Number($("minCutDur").value),
+    max_cut_dur: Number($("maxCutDur").value),
+    transition_mode: $("transitionMode").value,
+    micro_bounce_ms: Number($("microBounceMs").value),
+    vignette_strength: Number($("vignetteStrength").value),
+    anti_dirty_cut: $("antiDirtyCut").checked,
+    margin_after_cut: Number($("marginAfterCut").value),
+    margin_before_cut: Number($("marginBeforeCut").value),
+    subtitle_font: $("subtitleFont").value,
+    subtitle_lowercase: $("subtitleLowercase").checked,
+    subtitle_size_pct: Number($("subtitleSizePct").value),
+    subtitle_scale_y: Number($("subtitleScaleY").value),
+    subtitle_pos_pct: Number($("subtitlePosPct").value),
+    subtitle_alignment: selectedAlignment,
+    subtitle_bounce_ms: Number($("subtitleBounceMs").value),
+    subtitle_fade_out_ms: Number($("subtitleFadeOutMs").value),
+    cta_mode: $("ctaMode").value,
+    cta_outro_trigger: $("ctaOutroTrigger").value,
+    cover_file: $("coverFile").value,
+    track_title: $("trackTitle").value,
+    artist_name: $("artistName").value,
+    cta_text: $("ctaText").value,
+    cta_outro_dur: Number($("ctaOutroDur").value),
+    ...collectNewParams(),
+  };
 }
 
 /* Aplica params (preset de estilo ou user preset) nos campos existentes
@@ -1655,3 +1665,497 @@ syncManualToggles(); syncRangeVals();
 initLyrics(); initYoutube(); initTabBar();
 loadStylePresets();
 setTimeout(() => { updateLivePreview(); schedulePlan(); }, 800);
+
+/* ===== Pro: timeline multitrilha (V1, legenda, zoom keyframes, SFX) =====
+   Estado local + localStorage; payload vai em pro_timeline e o backend
+   valida/clampa (scripts/pro_timeline.py). Preview aproxima o render:
+   clipe sob o playhead + legenda ativa + escala do zoom interpolado. */
+const PRO_KEY = "bebezao-pro-timeline";
+let proState = { enabled: false, video_clips: [], captions: [], zoom_keyframes: [], sfx: [] };
+let proSel = null; // {kind: video|caption|zoom|sfx, index}
+let proPlayhead = 0;
+let proPlaying = false;
+let proPlayRaf = null;
+let proPlayStartedAt = 0;
+let proPlayStartedFrom = 0;
+let proPreviewClipKey = "";
+
+function proLoad() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PRO_KEY) || "null");
+    if (saved && typeof saved === "object") proState = { ...proState, ...saved };
+  } catch (e) { /* estado novo */ }
+}
+function proSave() {
+  try { localStorage.setItem(PRO_KEY, JSON.stringify(proState)); } catch (e) {}
+}
+function proDuration() {
+  let end = Number($("targetDuration")?.value) || 0;
+  for (const c of proState.video_clips) end = Math.max(end, c.start + c.duration);
+  for (const c of proState.captions) end = Math.max(end, c.end);
+  for (const s of proState.sfx) end = Math.max(end, s.start + s.duration);
+  for (const k of proState.zoom_keyframes) end = Math.max(end, k.time);
+  return Math.max(4, Math.ceil(end));
+}
+function proPx() { return Number($("proPxPerSec")?.value) || 48; }
+function proFmt(t) {
+  const m = Math.floor(t / 60), s = t - m * 60;
+  return `${String(m).padStart(2, "0")}:${s.toFixed(1).padStart(4, "0")}`;
+}
+function proZoomAt(t) {
+  const kfs = [...proState.zoom_keyframes].sort((a, b) => a.time - b.time);
+  if (!kfs.length) return 1;
+  if (t <= kfs[0].time) return kfs[0].value;
+  for (let i = 0; i < kfs.length - 1; i++) {
+    const a = kfs[i], b = kfs[i + 1];
+    if (t < b.time) {
+      if (a.easing === "step") return a.value;
+      const u = Math.min(1, Math.max(0, (t - a.time) / Math.max(0.001, b.time - a.time)));
+      const e = a.easing === "ease_in_out" ? 0.5 * (1 - Math.cos(Math.PI * u)) : u;
+      return a.value + (b.value - a.value) * e;
+    }
+  }
+  return kfs[kfs.length - 1].value;
+}
+function proPayload() {
+  if (!proState.enabled) return null;
+  if (!proState.video_clips.length && !proState.captions.length &&
+      !proState.zoom_keyframes.length && !proState.sfx.length) return null;
+  return JSON.parse(JSON.stringify(proState));
+}
+function proOnLibrary(data) {
+  if ($("proRawSelect")) setSelectOptions($("proRawSelect"), data.raw_videos || [],
+    (data.raw_videos || []).length ? null : "(nenhum bruto)");
+  if ($("proSfxSelect")) setSelectOptions($("proSfxSelect"), data.audios || [],
+    (data.audios || []).length ? null : "(nenhum áudio em musicas/)");
+  if (typeof syncIosSelects === "function") syncIosSelects();
+}
+
+function proClipEl(kind, item, index, label) {
+  const el = document.createElement("div");
+  el.className = `pro-clip pro-clip-${kind}` +
+    (proSel && proSel.kind === kind && proSel.index === index ? " selected" : "");
+  const start = kind === "zoom" ? item.time : item.start;
+  const dur = kind === "caption" ? item.end - item.start
+    : kind === "zoom" ? 0 : item.duration;
+  el.style.left = `${start * proPx()}px`;
+  if (kind === "zoom") {
+    el.title = `zoom ${item.value}x em ${proFmt(item.time)}`;
+    el.innerHTML = "<span>◆</span>";
+  } else {
+    el.style.width = `${Math.max(18, dur * proPx())}px`;
+    el.innerHTML = `<span class="pro-clip-label"></span><span class="pro-trim" title="Arraste p/ durar mais"></span>`;
+    el.querySelector(".pro-clip-label").textContent = label;
+    el.title = `${label} · ${proFmt(start)} +${dur.toFixed(1)}s`;
+  }
+  el.dataset.kind = kind;
+  el.dataset.index = String(index);
+  el.addEventListener("pointerdown", (ev) => proDragStart(ev, kind, index, el));
+  return el;
+}
+
+function proRender() {
+  if (!$("proTimeline")) return;
+  $("proEnabled").checked = !!proState.enabled;
+  $("proBody").hidden = !proState.enabled;
+  const dur = proDuration();
+  const width = Math.max(320, dur * proPx());
+  $("proTimeline").style.width = `${width + 92}px`;
+  const ruler = $("proRuler");
+  ruler.innerHTML = "";
+  ruler.style.width = `${width}px`;
+  const step = proPx() >= 80 ? 1 : proPx() >= 36 ? 2 : 5;
+  for (let t = 0; t <= dur; t += step) {
+    const tick = document.createElement("span");
+    tick.className = "pro-tick";
+    tick.style.left = `${t * proPx()}px`;
+    tick.textContent = proFmt(t);
+    ruler.appendChild(tick);
+  }
+  const lanes = {
+    video: $("proLaneVideo"), caption: $("proLaneCaption"),
+    zoom: $("proLaneZoom"), sfx: $("proLaneSfx"),
+  };
+  for (const lane of Object.values(lanes)) {
+    lane.innerHTML = "";
+    lane.style.width = `${width}px`;
+  }
+  proState.video_clips.forEach((c, i) =>
+    lanes.video.appendChild(proClipEl("video", c, i, c.label || c.source)));
+  proState.captions.forEach((c, i) =>
+    lanes.caption.appendChild(proClipEl("caption", c, i, c.text)));
+  proState.zoom_keyframes.forEach((k, i) =>
+    lanes.zoom.appendChild(proClipEl("zoom", k, i, `${k.value}x`)));
+  proState.sfx.forEach((s, i) =>
+    lanes.sfx.appendChild(proClipEl("sfx", s, i, s.label || s.source)));
+  proRenderInspector();
+  proSyncPreview();
+  proSave();
+}
+
+function proItem(kind, index) {
+  return { video: proState.video_clips, caption: proState.captions,
+           zoom: proState.zoom_keyframes, sfx: proState.sfx }[kind]?.[index];
+}
+
+function proRenderInspector() {
+  const item = proSel ? proItem(proSel.kind, proSel.index) : null;
+  $("proInspectorEmpty").hidden = !!item;
+  $("proInspectorFields").hidden = !item;
+  if (!item) return;
+  const kind = proSel.kind;
+  document.querySelectorAll("[data-insp]").forEach((el) => {
+    el.hidden = el.dataset.insp !== kind;
+  });
+  $("proInspLabel").value = kind === "caption" ? item.text
+    : kind === "zoom" ? `zoom ${item.value}x` : (item.label || item.source || "");
+  $("proInspLabel").disabled = kind === "zoom";
+  $("proInspStart").value = kind === "zoom" ? item.time : item.start;
+  $("proInspDuration").value = kind === "caption" ? (item.end - item.start).toFixed(2)
+    : kind === "zoom" ? 0 : item.duration;
+  $("proInspDuration").disabled = kind === "zoom";
+  if (kind === "video") {
+    $("proInspSourceStart").value = item.source_start;
+    $("proInspSpeed").value = item.speed;
+  }
+  if (kind === "zoom") {
+    $("proInspZoom").value = item.value;
+    $("proInspEasing").value = item.easing || "linear";
+  }
+  if (kind === "sfx") $("proInspVolume").value = item.volume;
+}
+
+function proSnapTime(t, excludeKind, excludeIndex) {
+  if (!$("proSnap")?.checked) return Math.max(0, t);
+  const points = [0, proPlayhead];
+  proState.video_clips.forEach((c, i) => {
+    if (excludeKind === "video" && i === excludeIndex) return;
+    points.push(c.start, c.start + c.duration);
+  });
+  proState.captions.forEach((c) => points.push(c.start, c.end));
+  proState.sfx.forEach((s) => points.push(s.start, s.start + s.duration));
+  let best = t, bestDist = 8 / proPx();
+  for (const p of points) {
+    if (Math.abs(p - t) < bestDist) { best = p; bestDist = Math.abs(p - t); }
+  }
+  return Math.max(0, Math.round(best * 100) / 100);
+}
+
+function proDragStart(ev, kind, index, el) {
+  ev.preventDefault();
+  proSel = { kind, index };
+  const item = proItem(kind, index);
+  if (!item) return;
+  const trimming = ev.target.classList.contains("pro-trim");
+  const startX = ev.clientX;
+  const origStart = kind === "zoom" ? item.time : item.start;
+  const origDur = kind === "caption" ? item.end - item.start
+    : kind === "zoom" ? 0 : item.duration;
+  const move = (e) => {
+    const dt = (e.clientX - startX) / proPx();
+    if (trimming && kind !== "zoom") {
+      const dur = Math.max(0.1, Math.round((origDur + dt) * 100) / 100);
+      if (kind === "caption") item.end = item.start + dur;
+      else item.duration = dur;
+    } else {
+      const t = proSnapTime(origStart + dt, kind, index);
+      if (kind === "zoom") item.time = t;
+      else if (kind === "caption") { const d = item.end - item.start; item.start = t; item.end = t + d; }
+      else item.start = t;
+    }
+    proRender();
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    proSortAll();
+    proRender();
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+  proRender();
+}
+
+function proSortAll() {
+  const selItem = proSel ? proItem(proSel.kind, proSel.index) : null;
+  proState.video_clips.sort((a, b) => a.start - b.start);
+  proState.captions.sort((a, b) => a.start - b.start);
+  proState.zoom_keyframes.sort((a, b) => a.time - b.time);
+  proState.sfx.sort((a, b) => a.start - b.start);
+  if (selItem && proSel) {
+    const list = { video: proState.video_clips, caption: proState.captions,
+                   zoom: proState.zoom_keyframes, sfx: proState.sfx }[proSel.kind];
+    proSel.index = list.indexOf(selItem);
+  }
+}
+
+function proSyncPreview() {
+  const dur = proDuration();
+  proPlayhead = Math.max(0, Math.min(dur, proPlayhead));
+  const playhead = $("proPlayhead");
+  const labelW = document.querySelector(".pro-track-label")?.offsetWidth || 92;
+  if (playhead) playhead.style.left = `${labelW + proPlayhead * proPx()}px`;
+  if ($("proTime")) $("proTime").textContent = `${proFmt(proPlayhead)} / ${proFmt(dur)}`;
+  const zoom = proZoomAt(proPlayhead);
+  if ($("proZoomReadout")) $("proZoomReadout").textContent = `zoom ${zoom.toFixed(2)}x`;
+  const cap = proState.captions.find((c) => proPlayhead >= c.start && proPlayhead < c.end);
+  const capEl = $("proPreviewCaption");
+  if (capEl) {
+    capEl.hidden = !cap;
+    capEl.textContent = cap ? cap.text : "";
+  }
+  const video = $("proPreview");
+  if (!video) return;
+  video.style.transform = `scale(${zoom})`;
+  const clip = proState.video_clips.find(
+    (c) => proPlayhead >= c.start && proPlayhead < c.start + c.duration);
+  if (!clip) {
+    if (proPreviewClipKey !== "") { video.pause(); video.removeAttribute("src"); video.load(); }
+    proPreviewClipKey = "";
+    return;
+  }
+  const key = `${clip.source}@${clip.start}`;
+  const wantTime = clip.source_start + (proPlayhead - clip.start) * clip.speed;
+  if (key !== proPreviewClipKey) {
+    proPreviewClipKey = key;
+    video.src = `/brutos/${clip.source.split("/").map(encodeURIComponent).join("/")}`;
+    video.playbackRate = clip.speed;
+    video.addEventListener("loadedmetadata", () => { video.currentTime = wantTime; }, { once: true });
+  } else if (!proPlaying && Math.abs(video.currentTime - wantTime) > 0.25) {
+    video.currentTime = wantTime;
+  }
+  if (proPlaying && video.paused) video.play().catch(() => {});
+  if (!proPlaying && !video.paused) video.pause();
+}
+
+function proSetPlaying(on) {
+  proPlaying = on;
+  $("proPlay").textContent = on ? "⏸ Pausar" : "▶ Play";
+  if (on) {
+    if (proPlayhead >= proDuration() - 0.05) proPlayhead = 0;
+    proPlayStartedAt = performance.now();
+    proPlayStartedFrom = proPlayhead;
+    const tick = () => {
+      if (!proPlaying) return;
+      proPlayhead = proPlayStartedFrom + (performance.now() - proPlayStartedAt) / 1000;
+      if (proPlayhead >= proDuration()) { proPlayhead = proDuration(); proSetPlaying(false); }
+      proSyncPreview();
+      if (proPlaying) proPlayRaf = requestAnimationFrame(tick);
+    };
+    proPlayRaf = requestAnimationFrame(tick);
+  } else if (proPlayRaf) {
+    cancelAnimationFrame(proPlayRaf);
+  }
+  proSyncPreview();
+}
+
+async function proRefreshQueue() {
+  const list = $("proQueueList");
+  if (!list) return;
+  try {
+    const data = await (await fetch("/api/render/queue")).json();
+    const jobs = data.jobs || [];
+    if (!jobs.length) {
+      list.innerHTML = '<li class="muted">Fila vazia. Um render por vez; o resto espera aqui.</li>';
+      return;
+    }
+    list.innerHTML = "";
+    for (const job of jobs) {
+      const li = document.createElement("li");
+      const label = job.status === "queued" || job.queue_position > 0
+        ? `fila #${job.queue_position}` : job.status;
+      li.innerHTML = `<span><b></b> <small class="muted"></small></span>`;
+      li.querySelector("b").textContent = job.project_name || job.job_id;
+      li.querySelector("small").textContent =
+        `${label} · ${job.stage || ""} · ${Math.round(job.progress || 0)}%` +
+        (job.error ? ` · ${job.error}` : "");
+      if (job.output_url) {
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "btn btn-mini"; btn.textContent = "Ver";
+        btn.onclick = () => { $("previewPlayer").src = job.output_url; };
+        li.appendChild(btn);
+      }
+      if (["queued", "running"].includes(job.status) || job.queue_position > 0) {
+        const btn = document.createElement("button");
+        btn.type = "button"; btn.className = "btn btn-mini"; btn.textContent = "Cancelar";
+        btn.onclick = async () => {
+          await fetch(`/api/jobs/${job.job_id}/cancel`, { method: "POST" });
+          proRefreshQueue();
+        };
+        li.appendChild(btn);
+      }
+      list.appendChild(li);
+    }
+  } catch (e) { /* server fora: mantem lista */ }
+}
+
+function initPro() {
+  if (!$("proSection")) return;
+  proLoad();
+  $("proEnabled").addEventListener("change", (e) => {
+    proState.enabled = e.target.checked;
+    proRender();
+  });
+  $("proPxPerSec").addEventListener("input", proRender);
+  $("proPlay").onclick = () => proSetPlaying(!proPlaying);
+  $("proStop").onclick = () => { proSetPlaying(false); proPlayhead = 0; proSyncPreview(); };
+  $("proRuler").addEventListener("pointerdown", (ev) => {
+    const rect = $("proRuler").getBoundingClientRect();
+    proPlayhead = Math.max(0, (ev.clientX - rect.left) / proPx());
+    proSyncPreview();
+  });
+  const endOfVideo = () => proState.video_clips.reduce(
+    (m, c) => Math.max(m, c.start + c.duration), 0);
+  $("proAddClip").onclick = () => {
+    const source = $("proRawSelect").value;
+    if (!source) { $("proMsg").textContent = "Envie um vídeo bruto primeiro."; return; }
+    proState.video_clips.push({
+      source, start: Math.round(endOfVideo() * 100) / 100, duration: 3,
+      source_start: 0, speed: 1, label: source.split("/").pop(),
+    });
+    proSel = { kind: "video", index: proState.video_clips.length - 1 };
+    proRender();
+  };
+  $("proAutoCuts").onclick = () => {
+    const raws = [...$("rawVideosList").querySelectorAll("input:checked")].map((cb) => cb.value);
+    const pool = raws.length ? raws : ($("proRawSelect").value ? [$("proRawSelect").value] : []);
+    if (!pool.length) { $("proMsg").textContent = "Selecione/envie vídeos brutos primeiro."; return; }
+    const total = Math.max(3, Number($("targetDuration").value) || 20);
+    const cut = Math.max(0.5, Number($("minCutDur").value) || 0.9);
+    proState.video_clips = [];
+    let t = 0, i = 0;
+    while (t < total - 0.01) {
+      const dur = Math.min(cut, total - t);
+      const source = pool[i % pool.length];
+      proState.video_clips.push({
+        source, start: Math.round(t * 100) / 100, duration: Math.round(dur * 100) / 100,
+        source_start: Math.round((i * cut) % 20 * 100) / 100, speed: 1,
+        label: source.split("/").pop(),
+      });
+      t += dur; i++;
+    }
+    $("proMsg").textContent = `${proState.video_clips.length} cortes gerados — arraste/ajuste na mão.`;
+    proRender();
+  };
+  $("proAddCaption").onclick = () => {
+    const subs = typeof readSubsTable === "function" ? readSubsTable() : [];
+    if (subs.length && !proState.captions.length) {
+      proState.captions = subs.map((c) => ({ start: c.start, end: c.end, text: c.text }));
+      $("proMsg").textContent = `${subs.length} legendas importadas da tabela de letra.`;
+    } else {
+      proState.captions.push({
+        start: Math.round(proPlayhead * 100) / 100,
+        end: Math.round((proPlayhead + 2) * 100) / 100, text: "nova legenda",
+      });
+      proSel = { kind: "caption", index: proState.captions.length - 1 };
+    }
+    proSortAll(); proRender();
+  };
+  $("proAddKeyframe").onclick = () => {
+    proState.zoom_keyframes.push({
+      time: Math.round(proPlayhead * 100) / 100,
+      value: Math.round(proZoomAt(proPlayhead) * 100) / 100 || 1.2,
+      easing: "linear",
+    });
+    if (proState.zoom_keyframes.length === 1) proState.zoom_keyframes[0].value = 1.2;
+    proSortAll();
+    proSel = { kind: "zoom", index: proState.zoom_keyframes.length - 1 };
+    proRender();
+  };
+  $("proAddSfx").onclick = () => {
+    const source = $("proSfxSelect").value;
+    if (!source) { $("proMsg").textContent = "Envie um áudio (SFX) em musicas/ primeiro."; return; }
+    proState.sfx.push({
+      source, start: Math.round(proPlayhead * 100) / 100, duration: 1,
+      volume: 0.8, label: source.split("/").pop(),
+    });
+    proSel = { kind: "sfx", index: proState.sfx.length - 1 };
+    proRender();
+  };
+  $("proSplit").onclick = () => {
+    const idx = proState.video_clips.findIndex(
+      (c) => proPlayhead > c.start + 0.05 && proPlayhead < c.start + c.duration - 0.05);
+    if (idx < 0) { $("proMsg").textContent = "Playhead não está dentro de um clipe."; return; }
+    const clip = proState.video_clips[idx];
+    const leftDur = Math.round((proPlayhead - clip.start) * 100) / 100;
+    const right = {
+      ...clip,
+      start: Math.round(proPlayhead * 100) / 100,
+      duration: Math.round((clip.duration - leftDur) * 100) / 100,
+      source_start: Math.round((clip.source_start + leftDur * clip.speed) * 100) / 100,
+    };
+    clip.duration = leftDur;
+    proState.video_clips.splice(idx + 1, 0, right);
+    proSel = { kind: "video", index: idx + 1 };
+    proRender();
+  };
+  $("proDuplicate").onclick = () => {
+    if (!proSel) return;
+    const item = proItem(proSel.kind, proSel.index);
+    if (!item) return;
+    const copy = JSON.parse(JSON.stringify(item));
+    if (proSel.kind === "zoom") copy.time += 1;
+    else if (proSel.kind === "caption") { const d = copy.end - copy.start; copy.start = copy.end; copy.end = copy.start + d; }
+    else copy.start += copy.duration;
+    ({ video: proState.video_clips, caption: proState.captions,
+       zoom: proState.zoom_keyframes, sfx: proState.sfx })[proSel.kind].push(copy);
+    proSortAll(); proRender();
+  };
+  $("proDelete").onclick = () => {
+    if (!proSel) return;
+    ({ video: proState.video_clips, caption: proState.captions,
+       zoom: proState.zoom_keyframes, sfx: proState.sfx })[proSel.kind]
+      .splice(proSel.index, 1);
+    proSel = null;
+    proRender();
+  };
+  const insp = (id, apply) => $(id).addEventListener("input", (e) => {
+    if (!proSel) return;
+    const item = proItem(proSel.kind, proSel.index);
+    if (item) { apply(item, e.target); proSortAll(); proRender(); }
+  });
+  insp("proInspLabel", (item, el) => {
+    if (proSel.kind === "caption") item.text = el.value;
+    else item.label = el.value;
+  });
+  insp("proInspStart", (item, el) => {
+    const t = Math.max(0, Number(el.value) || 0);
+    if (proSel.kind === "zoom") item.time = t;
+    else if (proSel.kind === "caption") { const d = item.end - item.start; item.start = t; item.end = t + d; }
+    else item.start = t;
+  });
+  insp("proInspDuration", (item, el) => {
+    const d = Math.max(0.1, Number(el.value) || 0.1);
+    if (proSel.kind === "caption") item.end = item.start + d;
+    else if (proSel.kind !== "zoom") item.duration = d;
+  });
+  insp("proInspSourceStart", (item, el) => { item.source_start = Math.max(0, Number(el.value) || 0); });
+  insp("proInspSpeed", (item, el) => { item.speed = Math.min(4, Math.max(0.25, Number(el.value) || 1)); });
+  insp("proInspZoom", (item, el) => { item.value = Math.min(3, Math.max(1, Number(el.value) || 1)); });
+  insp("proInspEasing", (item, el) => { item.easing = el.value; });
+  insp("proInspVolume", (item, el) => { item.volume = Math.min(2, Math.max(0, Number(el.value) || 0)); });
+  $("proEnqueue").onclick = async () => {
+    const payload = collectRenderPayload();
+    if (!payload.audio_file) { $("proMsg").textContent = "Escolha o áudio primeiro."; return; }
+    const res = await fetch("/api/render", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    $("proMsg").textContent = res.ok
+      ? `Na fila: ${payload.project_name || "render"} (posição ${data.queue_position || 1}).`
+      : `Erro: ${data.error || "falha ao enfileirar"}`;
+    proRefreshQueue();
+  };
+  document.addEventListener("keydown", (e) => {
+    if (!proState.enabled || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+    if (e.code === "Space" && $("proSection").contains(document.activeElement)) {
+      e.preventDefault(); proSetPlaying(!proPlaying);
+    }
+    if ((e.key === "Delete" || e.key === "Backspace") && proSel) $("proDelete").click();
+  });
+  proRender();
+  proRefreshQueue();
+  setInterval(proRefreshQueue, 3000);
+}
+initPro();

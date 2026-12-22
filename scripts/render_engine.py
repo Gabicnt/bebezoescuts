@@ -19,7 +19,12 @@ from scripts.beat_srt_sync import (
     plan_cut_timeline,
 )
 from scripts.config import DIRS, QUALITY_PRESETS, VIDEO_EXTENSIONS, clamp_fps, ensure_directories_and_env
-from scripts.ffmpeg_builder import build_final_compose_command, build_segment_command
+from scripts.ffmpeg_builder import (
+    build_black_segment_command,
+    build_final_compose_command,
+    build_segment_command,
+)
+from scripts.pro_timeline import normalize_pro_timeline, pro_summary
 from scripts.media_analyzer import probe_media
 from scripts.process_utils import (
     cleanup_temp_dir,
@@ -295,6 +300,8 @@ class RenderJobState:
     logs: list[str] = field(default_factory=list)
     cancel_requested: bool = False
     started_at: float = field(default_factory=time.time)
+    project_name: str = ""
+    queue_position: int = 0  # 0 = rodando/terminado; >=1 = posicao na fila
 
     def add_log(self, msg: str) -> None:
         stamp = time.strftime("%H:%M:%S")
@@ -312,6 +319,8 @@ class RenderJobState:
             "output_file": self.output_file,
             "output_url": self.output_url,
             "error": self.error,
+            "project_name": self.project_name,
+            "queue_position": self.queue_position,
             "logs": self.logs[-60:],
         }
 
@@ -353,6 +362,17 @@ def run_render_pipeline(
             if params.get(toggle) is not None:
                 effects.setdefault(toggle, params[toggle])
         effects = _normalize_ui_effects(effects)
+        pro = normalize_pro_timeline(params.get("pro_timeline"))
+        if pro["enabled"]:
+            summary = pro_summary(pro)
+            state.add_log(
+                "Timeline Pro: "
+                f"{summary['video_clips']} clipes, {summary['captions']} legendas, "
+                f"{summary['zoom_keyframes']} keyframes de zoom, {summary['sfx']} SFX "
+                f"({summary['duration']:.1f}s)"
+            )
+            if pro["zoom_keyframes"]:
+                effects["pro_zoom_keyframes"] = pro["zoom_keyframes"]
 
         # Parametros basicos
         preset_key = params.get("preset_key", "4_5_turbo_360")
@@ -393,14 +413,27 @@ def run_render_pipeline(
             raw_videos = sorted(
                 p for p in DIRS["brutos"].rglob("*") if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
             )
+        if pro["video_clips"]:
+            raw_videos = [
+                (DIRS["brutos"] / c["source"]).resolve() for c in pro["video_clips"]
+            ]
         if not raw_videos:
-            raise ValueError("Nenhum video bruto encontrado em E:\\BebezaoCUTS\\brutos.")
+            raise ValueError("Nenhum video bruto encontrado na pasta de dados (brutos/).")
 
         audio_meta = probe_media(audio_path, priority_mode=priority_mode)
         audio_start = max(0.0, float(params.get("audio_start", 0.0) or 0.0))
         req_duration = float(params.get("target_duration", 0.0) or 0.0)
         avail_audio = max(1.0, audio_meta["duration"] - audio_start)
         target_duration = round(min(avail_audio, req_duration) if req_duration > 0 else min(avail_audio, 30.0), 3)
+        if pro["video_clips"]:
+            # A timeline manda na duracao (limitada ao audio disponivel).
+            pro_end = max(c["start"] + c["duration"] for c in pro["video_clips"])
+            if pro_end > avail_audio:
+                state.add_log(
+                    f"Timeline Pro ({pro_end:.1f}s) maior que o audio disponivel "
+                    f"({avail_audio:.1f}s); cortando no fim do audio."
+                )
+            target_duration = round(min(avail_audio, pro_end), 3)
 
         state.add_log(
             f"Preset: {preset['label']} | FPS: {fps} | Threads FFmpeg: {threads} | Prioridade: {priority_mode}"
@@ -433,9 +466,24 @@ def run_render_pipeline(
                 for c in inline_subs if isinstance(c, dict) and str(c.get("text", "")).strip()
             ]
             srt_cues = [c for c in srt_cues if c["end"] > c["start"] and c["start"] < target_duration]
+        if pro["captions"]:
+            # Trilha de legenda da Pro e o tempo de saida (0 = inicio).
+            srt_cues = [
+                {
+                    "start": c["start"],
+                    "end": min(c["end"], target_duration),
+                    "text": c["text"],
+                }
+                for c in pro["captions"]
+                if c["start"] < target_duration
+            ]
+            srt_cues = [c for c in srt_cues if c["end"] > c["start"]]
         subtitle_mode = str(
             params.get("subtitle_mode") or ("kinetic" if effects.get("kinetic_lyric") else "normal")
         ).lower()
+        if pro["captions"] and subtitle_mode in ("none", "off", "sem_legenda"):
+            subtitle_mode = "normal"
+            state.add_log("Legenda da Timeline Pro ligada (modo sem legenda ignorado).")
         if subtitle_mode in ("none", "off", "sem_legenda"):
             # Sem legenda (ex. Yabujin): ignora .srt/letra inline e corta
             # só no beat, sem frase guiando corte nem texto no .ass.
@@ -478,39 +526,97 @@ def run_render_pipeline(
 
         min_cut_dur = max(0.35, float(params.get("min_cut_dur", 0.85)))
         max_cut_dur = max(min_cut_dur + 0.4, float(params.get("max_cut_dur", 3.6)))
-        timeline = plan_cut_timeline(
-            target_duration=target_duration,
-            srt_cues=srt_cues,
-            kick_times=kick_times,
-            sync_mode=sync_mode,
-            min_cut_dur=min_cut_dur,
-            max_cut_dur=max_cut_dur,
-        )
-        state.add_log(f"Linha do tempo planejada: {len(timeline)} cortes limpos")
-        state.progress = 15.0
-        notify()
-
         transition_mode = str(params.get("transition_mode", "cut_bounce"))
-        xfade_overlap = 0.10 if (transition_mode == "xfade_micro" and len(timeline) > 1) else 0.0
 
         def _on_scene_status(msg: str) -> None:
             state.add_log(msg)
             notify()
 
-        assignments = assign_clean_clips(
-            timeline=timeline,
-            raw_videos=raw_videos,
-            anti_dirty_cut=bool(params.get("anti_dirty_cut", True)),
-            scene_threshold=float(params.get("scene_threshold", 0.32)),
-            margin_after_cut=float(params.get("margin_after_cut", 0.45)),
-            margin_before_cut=float(params.get("margin_before_cut", 0.35)),
-            threads=threads,
-            priority_mode=priority_mode,
-            seed=int(params.get("seed", 0) or 0),
-            on_status=_on_scene_status,
+        if pro["video_clips"]:
+            # Clipes explicitos da Timeline Pro: sem sorteio/anti-corte;
+            # buraco entre clipes vira preto, velocidade e do usuario.
+            assignments = []
+            cursor = 0.0
+            brutos_root = DIRS["brutos"].resolve()
+            for clip in pro["video_clips"]:
+                if clip["start"] >= target_duration:
+                    break
+                if clip["start"] > cursor + 0.01:
+                    gap = round(min(clip["start"], target_duration) - cursor, 3)
+                    assignments.append(
+                        {"duration": gap, "src_path": None, "src_start": 0.0,
+                         "src_take_dur": gap, "speed_factor": 1.0,
+                         "src_width": width, "src_height": height, "black": True}
+                    )
+                    cursor = round(cursor + gap, 3)
+                src_path = (DIRS["brutos"] / clip["source"]).resolve()
+                if brutos_root not in src_path.parents or not src_path.is_file():
+                    raise FileNotFoundError(
+                        f"Clipe da Timeline Pro nao encontrado em brutos/: {clip['source']}"
+                    )
+                meta = probe_media(src_path, priority_mode=priority_mode)
+                dur = round(min(clip["duration"], target_duration - cursor), 3)
+                if dur <= 0.01:
+                    continue
+                take = round(dur * clip["speed"], 3)
+                avail_src = float(meta.get("duration") or 0.0) - clip["source_start"]
+                if avail_src < take - 0.05:
+                    raise ValueError(
+                        f"Clipe {clip['source']}: pede {take:.1f}s a partir de "
+                        f"{clip['source_start']:.1f}s, mas so restam {max(0.0, avail_src):.1f}s."
+                    )
+                assignments.append(
+                    {"duration": dur, "src_path": src_path,
+                     "src_start": clip["source_start"], "src_take_dur": take,
+                     # setpts=factor*PTS: speed 2x -> factor 0.5
+                     "speed_factor": round(1.0 / clip["speed"], 4),
+                     "src_width": int(meta.get("width") or width),
+                     "src_height": int(meta.get("height") or height)}
+                )
+                cursor = round(cursor + dur, 3)
+            if cursor < target_duration - 0.01:
+                gap = round(target_duration - cursor, 3)
+                assignments.append(
+                    {"duration": gap, "src_path": None, "src_start": 0.0,
+                     "src_take_dur": gap, "speed_factor": 1.0,
+                     "src_width": width, "src_height": height, "black": True}
+                )
+            timeline = [(0.0, target_duration)]
+            state.add_log(f"Timeline Pro montada: {len(assignments)} segmentos")
+        else:
+            timeline = plan_cut_timeline(
+                target_duration=target_duration,
+                srt_cues=srt_cues,
+                kick_times=kick_times,
+                sync_mode=sync_mode,
+                min_cut_dur=min_cut_dur,
+                max_cut_dur=max_cut_dur,
+            )
+            state.add_log(f"Linha do tempo planejada: {len(timeline)} cortes limpos")
+            assignments = assign_clean_clips(
+                timeline=timeline,
+                raw_videos=raw_videos,
+                anti_dirty_cut=bool(params.get("anti_dirty_cut", True)),
+                scene_threshold=float(params.get("scene_threshold", 0.32)),
+                margin_after_cut=float(params.get("margin_after_cut", 0.45)),
+                margin_before_cut=float(params.get("margin_before_cut", 0.35)),
+                threads=threads,
+                priority_mode=priority_mode,
+                seed=int(params.get("seed", 0) or 0),
+                on_status=_on_scene_status,
+            )
+            sample_cuts = ", ".join(
+                f"{a['src_path'].stem}@{a['src_start']:.1f}s" for a in assignments[:6]
+            )
+            state.add_log(
+                f"Cortes aleatorios ({len(assignments)}x): {sample_cuts}"
+                f"{'...' if len(assignments) > 6 else ''}"
+            )
+        state.progress = 15.0
+        notify()
+        xfade_overlap = (
+            0.10 if (transition_mode == "xfade_micro" and len(assignments) > 1) else 0.0
         )
-        sample_cuts = ", ".join(f"{a['src_path'].stem}@{a['src_start']:.1f}s" for a in assignments[:6])
-        state.add_log(f"Cortes aleatorios ({len(assignments)}x): {sample_cuts}{'...' if len(assignments) > 6 else ''}")
         framing_mode = str(params.get("framing_mode", "cover_smart"))
 
         # Enquadramento manual (Bebezão): offsets -1..1 (ou %), zoom >=1, stretch.
@@ -531,7 +637,7 @@ def run_render_pipeline(
         if not auto_stretch and framing_mode == "fit_soft_stretch":
             framing_mode = "cover_smart"
             state.add_log("auto_stretch desligado: fit_soft_stretch virou cover_smart (sem esticar).")
-        if bool(params.get("yolo_center")) and assignments:
+        if bool(params.get("yolo_center")) and assignments and assignments[0].get("src_path"):
             center = _yolo_person_center(
                 assignments[0]["src_path"], float(assignments[0].get("src_start", 0.0)), state.add_log
             )
@@ -616,6 +722,19 @@ def run_render_pipeline(
             seg_dur = round(seg["duration"] + extra, 3)
             seg_out = job_temp_dir / f"seg_{idx:03d}.mp4"
 
+            if seg.get("black") or seg["src_path"] is None:
+                cmd = build_black_segment_command(
+                    ffmpeg_bin=ffmpeg_bin, out_path=seg_out, target_dur=seg_dur,
+                    dst_w=width, dst_h=height, fps=fps, threads=threads,
+                )
+                res = run_command(cmd, priority_mode=priority_mode, check=False)
+                if res.returncode != 0:
+                    raise RuntimeError(f"Erro no segmento preto: {res.stderr[-800:]}")
+                segment_paths.append(seg_out)
+                segment_durations.append(seg_dur)
+                state.progress = 28.0 + ((idx + 1) / total_segs) * 37.0
+                notify()
+                continue
             cmd = build_segment_command(
                 ffmpeg_bin=ffmpeg_bin,
                 src_path=seg["src_path"],
@@ -763,9 +882,18 @@ def run_render_pipeline(
         out_filename = f"{proj_name}_{preset_key}_{ts_label}.mp4"
         out_path = DIRS["renders"] / out_filename
 
+        sfx_clips: list[dict[str, Any]] = []
+        musicas_root = DIRS["musicas"].resolve()
+        for clip in pro["sfx"]:
+            sfx_path = (DIRS["musicas"] / clip["source"]).resolve()
+            if musicas_root not in sfx_path.parents or not sfx_path.is_file():
+                raise FileNotFoundError(
+                    f"SFX da Timeline Pro nao encontrado em musicas/: {clip['source']}"
+                )
+            sfx_clips.append({**clip, "path": sfx_path})
         final_kwargs, final_unsupported = _supported_kwargs(
             build_final_compose_command,
-            {"effects": effects, "beat_times": list(kick_times)},
+            {"effects": effects, "beat_times": list(kick_times), "sfx_clips": sfx_clips},
         )
         if final_unsupported and (effects or kick_times):
             state.add_log(

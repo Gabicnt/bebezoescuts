@@ -37,8 +37,16 @@ Abre em `http://127.0.0.1:8765`. Pastas: `musicas/` (áudio + .srt),
   render; temas iOS moderno/skeuomorphic, macOS Aqua, BeOS, GNOME com
   aparência Auto/Claro/Escuro, vidro, tab bar mobile, selects iOS;
   headers de segurança e upload com whitelist/teto.
+- **Aba Pro — timeline multitrilha**: clipes de vídeo na mão (arrastar,
+  trim, dividir no playhead, velocidade, cortes automáticos), trilha de
+  legenda, zoom por keyframes (linear/suave/seco), trilha de SFX com
+  volume, preview com playhead/legenda/zoom e fila de render (um por
+  vez, cancelar na fila). Ligada, a timeline manda no render; desligada,
+  vale o automático.
 - Opcionais (sem eles o núcleo roda igual): `yt-dlp` p/ YouTube,
-  `faster-whisper` p/ sincronizar letra, `ultralytics` p/ YOLO.
+  `faster-whisper` p/ sincronizar letra — no executável, se o Whisper
+  estiver instalado no Python do sistema (`pip install faster-whisper`),
+  ele é detectado e usado via subprocesso; `ultralytics` p/ YOLO.
 
 ## Licença
 

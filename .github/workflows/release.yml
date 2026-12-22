@@ -7,8 +7,8 @@ name: Release (Linux, Windows, Android)
 #              instala por cima das versões anteriores)
 # Rode na mão (Actions > Run workflow) p/ baixar os artifacts, ou
 # empurre uma tag vX.Y.Z p/ publicar os três numa Release.
-# Desktop leva Python stdlib + yt-dlp + ffmpeg embutidos; Whisper/
-# YOLO seguem opcionais via código-fonte. Android leva ffmpeg arm64
+# Desktop leva Python stdlib + yt-dlp + ffmpeg embutidos; Whisper
+# instalado no Python do sistema e detectado/usado via subprocesso. Android leva ffmpeg arm64
 # dentro do APK e a chave estável dos secrets BEBEZAO_*.
 
 on:
@@ -17,7 +17,7 @@ on:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   linux:
@@ -28,6 +28,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Testes unitários (Pro, fila, Whisper externo, presets)
+        run: python -m unittest discover -s tests -v
       - name: Baixar ffmpeg estático (embutido no executável)
         run: |
           mkdir -p bin
@@ -53,16 +55,9 @@ jobs:
         run: pip install pyinstaller yt-dlp
       - name: Build do executável
         run: pyinstaller packaging/bebezao-cuts.spec
-      - name: Smoke test (sobe, /api/health e UI respondem)
+      - name: Smoke profundo (health, aba Pro, 2a abertura, preset, render Pro)
         run: |
-          ./dist/bebezao-cuts --no-browser --port 8019 &
-          pid=$!
-          trap "kill $pid" EXIT
-          for i in $(seq 1 30); do curl -fs http://127.0.0.1:8019/api/health && break || sleep 1; done
-          curl -fs http://127.0.0.1:8019/api/health | tee /tmp/health.json
-          grep -q '"ok": true' /tmp/health.json
-          curl -fs http://127.0.0.1:8019/ | grep -qi 'bebezao\|bebezão'
-          test -d dist/bebezao-cuts-dados/ui
+          python packaging/smoke_executable.py dist/bebezao-cuts --ffmpeg bin/ffmpeg --port 8019
           mv dist/bebezao-cuts bebezao-cuts-linux-x64
       - uses: actions/upload-artifact@v4
         with:
@@ -77,6 +72,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Testes unitários (Pro, fila, Whisper externo, presets)
+        run: python -m unittest discover -s tests -v
       - name: Baixar ffmpeg (gyan.dev essentials, embutido no .exe)
         shell: pwsh
         run: |
@@ -91,23 +88,12 @@ jobs:
         run: pip install pyinstaller yt-dlp
       - name: Build do executável
         run: pyinstaller packaging/bebezao-cuts.spec
-      - name: Smoke test (sobe, /api/health e UI respondem)
+      - name: Smoke profundo (health, aba Pro, 2a abertura, preset, render Pro)
         shell: pwsh
         run: |
-          $p = Start-Process .\dist\bebezao-cuts.exe -ArgumentList '--no-browser','--port','8019' -PassThru
-          $health = $null
-          foreach ($i in 1..30) {
-            try { $health = Invoke-RestMethod http://127.0.0.1:8019/api/health; break }
-            catch { Start-Sleep 1 }
-          }
-          $uiOk = $false
-          if ($health -and $health.ok) {
-            try { $uiOk = (Invoke-WebRequest http://127.0.0.1:8019/ -UseBasicParsing).StatusCode -eq 200 } catch {}
-          }
-          Stop-Process -Id $p.Id -Force
-          if (-not $health -or -not $health.ok) { throw 'executável não respondeu /api/health' }
-          if (-not $uiOk) { throw 'UI não respondeu na raiz' }
-          Copy-Item dist\bebezao-cuts.exe bebezao-cuts-windows-x64.exe
+          python packaging/smoke_executable.py distebezao-cuts.exe --ffmpeg binfmpeg.exe --port 8019
+          if ($LASTEXITCODE -ne 0) { throw 'smoke falhou' }
+          Copy-Item distebezao-cuts.exe bebezao-cuts-windows-x64.exe
       - uses: actions/upload-artifact@v4
         with:
           name: bebezao-cuts-windows-x64
@@ -176,6 +162,19 @@ jobs:
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs bebezao-cuts-android-arm64.apk | grep -i "SHA-256 digest"
+      - name: Conferir aba Pro dentro do APK
+        run: |
+          python - <<'PY'
+          import zipfile
+          names = zipfile.ZipFile('bebezao-cuts-android-arm64.apk').namelist()
+          blob = ''
+          with zipfile.ZipFile('bebezao-cuts-android-arm64.apk') as z:
+              for n in names:
+                  if n.endswith(('index.html', 'app.js', 'pro_timeline.py')):
+                      blob += z.read(n).decode('utf-8', 'replace')
+          assert 'proSection' in blob and 'normalize_pro_timeline' in blob, names
+          print('aba Pro no APK ok')
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: bebezao-cuts-android-arm64
@@ -183,6 +182,8 @@ jobs:
 
   release:
     name: Publicar Release (só em tag)
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows, android]
     runs-on: ubuntu-latest
@@ -211,4 +212,4 @@ jobs:
             - **Android**: `bebezao-cuts-android-arm64.apk` — assinatura estável, instala por cima das versões anteriores.
 
             No desktop os dados ficam em `bebezao-cuts-dados/` ao lado do executável.
-            Whisper (sincronizar letra) e YOLO (centro na pessoa) seguem opcionais via código-fonte.
+            Whisper (sincronizar letra): se já estiver instalado no Python do PC (pip install faster-whisper), o executável usa ele; YOLO segue opcional via código-fonte.

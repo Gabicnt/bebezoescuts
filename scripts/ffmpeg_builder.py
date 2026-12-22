@@ -292,6 +292,68 @@ def _pulse_expr(beats: list[float], decay: float = 0.09) -> str:
     return f"min(1,{terms})" if terms else "0"
 
 
+def _zoom_keyframe_expr(keyframes: Any) -> str:
+    """Fator de zoom piecewise a partir de keyframes da Timeline Pro.
+
+    [{time, value, easing}] -> expressao ffmpeg em t (segundos):
+    antes do 1o segura o valor, entre dois interpola (linear /
+    ease_in_out senoidal / step = segura ate o proximo), depois do
+    ultimo segura. Teto de 64 keyframes p/ expressao nao explodir.
+    """
+    pts: list[tuple[float, float, str]] = []
+    if isinstance(keyframes, list):
+        for item in keyframes[:64]:
+            if not isinstance(item, dict):
+                continue
+            try:
+                t = max(0.0, float(item.get("time", 0.0)))
+                v = max(1.0, min(3.0, float(item.get("value", 1.0))))
+            except (TypeError, ValueError):
+                continue
+            easing = str(item.get("easing") or "linear").lower()
+            pts.append((round(t, 3), round(v, 3),
+                        easing if easing in ("linear", "ease_in_out", "step") else "linear"))
+    pts.sort()
+    if not pts or all(v <= 1.001 for _t, v, _e in pts):
+        return ""
+    expr = f"{pts[-1][1]:.3f}"
+    for (t0, v0, easing), (t1, v1, _e1) in reversed(list(zip(pts, pts[1:]))):
+        span = max(0.001, t1 - t0)
+        if easing == "step":
+            seg = f"{v0:.3f}"
+        elif easing == "ease_in_out":
+            seg = (f"({v0:.3f}+({v1 - v0:+.3f})*"
+                   f"(0.5*(1-cos(PI*min(1,max(0,(t-{t0:.3f})/{span:.3f}))))))")
+        else:
+            seg = (f"({v0:.3f}+({v1 - v0:+.3f})*"
+                   f"min(1,max(0,(t-{t0:.3f})/{span:.3f})))")
+        expr = f"if(lt(t,{t1:.3f}),{seg},{expr})"
+    if pts[0][0] > 0:
+        expr = f"if(lt(t,{pts[0][0]:.3f}),{pts[0][1]:.3f},{expr})"
+    return f"({expr})"
+
+
+def build_black_segment_command(
+    ffmpeg_bin: str,
+    out_path: Path,
+    target_dur: float,
+    dst_w: int,
+    dst_h: int,
+    fps: int,
+    threads: int,
+) -> list[str]:
+    """Segmento preto (buraco na Timeline Pro entre clipes)."""
+    return [
+        ffmpeg_bin, "-y", "-hide_banner", "-v", "error",
+        "-threads", str(max(1, threads)),
+        "-f", "lavfi",
+        "-i", f"color=c=black:s={dst_w}x{dst_h}:r={fps}:d={max(0.1, target_dur):.3f}",
+        "-an", "-t", f"{max(0.1, target_dur):.3f}",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "15",
+        "-pix_fmt", "yuv420p", str(out_path),
+    ]
+
+
 def _build_effects_chain(
     effects: dict[str, Any],
     beat_times: Optional[list[float]],
@@ -383,6 +445,9 @@ def _build_effects_chain(
         if jump > 0:
             idx_expr = "+".join(f"gte(t,{b:.3f})" for b in _thin_times(boundaries, 64))
             factor_terms.append(f"(1+{jump:.4f}*mod({idx_expr},2))")
+    kf_expr = _zoom_keyframe_expr(effects.get("pro_zoom_keyframes"))
+    if kf_expr:
+        factor_terms.append(kf_expr)
     if factor_terms:
         factor = "*".join(factor_terms)
         parts.append(
@@ -456,6 +521,7 @@ def build_final_compose_command(
     outro_start: Optional[float] = None,
     effects: Optional[dict[str, Any]] = None,
     beat_times: Optional[list[float]] = None,
+    sfx_clips: Optional[list[dict[str, Any]]] = None,
 ) -> list[str]:
     """Monta comando final de composicao (concat/xfade + vinheta + legenda ASS + capa/CTA + audio).
 
@@ -508,6 +574,13 @@ def build_final_compose_command(
 
     if cover_idx >= 0 and cover_path is not None:
         cmd += ["-loop", "1", "-t", f"{total_duration:.3f}", "-i", str(cover_path)]
+
+    # SFX da Timeline Pro: entradas extras depois da capa, mixadas no
+    # audio principal com atraso/volume proprios (sem SFX, nada muda).
+    sfx = [s for s in (sfx_clips or []) if isinstance(s, dict) and s.get("path")]
+    sfx_first_idx = (cover_idx + 1) if cover_idx >= 0 else (audio_idx + 1)
+    for clip in sfx:
+        cmd += ["-i", str(clip["path"])]
 
     # 1. Vinheta por cima da imagem (antes da legenda/CTA para manter texto nitido)
     if vignette_strength > 0.01:
@@ -568,13 +641,35 @@ def build_final_compose_command(
     fonts_esc = escape_filter_path(fonts_dir if fonts_dir.is_dir() else assets_dir)
     filter_parts.append(f"{v_cur}ass={ass_filename}:fontsdir='{fonts_esc}',format=yuv420p[v_final]")
 
+    audio_map = f"{audio_idx}:a"
+    if sfx:
+        filter_parts.append(
+            f"[{audio_idx}:a]atrim=0:{total_duration:.3f},asetpts=PTS-STARTPTS[a_main]")
+        labels = ["[a_main]"]
+        for i, clip in enumerate(sfx):
+            try:
+                start = max(0.0, float(clip.get("start", 0.0)))
+                dur = max(0.05, min(120.0, float(clip.get("duration", 1.0))))
+                volume = max(0.0, min(2.0, float(clip.get("volume", 0.8))))
+            except (TypeError, ValueError):
+                start, dur, volume = 0.0, 1.0, 0.8
+            delay_ms = int(round(start * 1000))
+            filter_parts.append(
+                f"[{sfx_first_idx + i}:a]atrim=0:{dur:.3f},asetpts=PTS-STARTPTS,"
+                f"volume={volume:.3f},adelay={delay_ms}|{delay_ms}[a_sfx{i}]")
+            labels.append(f"[a_sfx{i}]")
+        filter_parts.append(
+            f"{''.join(labels)}amix=inputs={len(labels)}:duration=first:"
+            "dropout_transition=0:normalize=0[a_final]")
+        audio_map = "[a_final]"
+
     cmd += [
         "-filter_complex",
         ";".join(filter_parts),
         "-map",
         "[v_final]",
         "-map",
-        f"{audio_idx}:a",
+        audio_map,
         "-t",
         f"{total_duration:.3f}",
         "-r",
