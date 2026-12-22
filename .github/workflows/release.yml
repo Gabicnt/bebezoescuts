@@ -55,7 +55,7 @@ jobs:
         run: pip install pyinstaller yt-dlp
       - name: Build do executável
         run: pyinstaller packaging/bebezao-cuts.spec
-      - name: Smoke profundo (health, aba Pro, 2a abertura, preset, render Pro)
+      - name: Smoke profundo (health, abas Automático/Manual, 2a abertura, preset, render Manual)
         run: |
           python packaging/smoke_executable.py dist/bebezao-cuts --ffmpeg bin/ffmpeg --port 8019
           mv dist/bebezao-cuts bebezao-cuts-linux-x64
@@ -88,7 +88,7 @@ jobs:
         run: pip install pyinstaller yt-dlp
       - name: Build do executável
         run: pyinstaller packaging/bebezao-cuts.spec
-      - name: Smoke profundo (health, aba Pro, 2a abertura, preset, render Pro)
+      - name: Smoke profundo (health, abas Automático/Manual, 2a abertura, preset, render Manual)
         shell: pwsh
         run: |
           python packaging/smoke_executable.py dist/bebezao-cuts.exe --ffmpeg bin/ffmpeg.exe --port 8019
@@ -162,7 +162,7 @@ jobs:
         run: |
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs bebezao-cuts-android-arm64.apk | grep -i "SHA-256 digest"
-      - name: Conferir aba Pro dentro do APK
+      - name: Conferir aba Manual dentro do APK
         run: |
           python - <<'PY'
           import io, zipfile
@@ -175,7 +175,7 @@ jobs:
                   if n.endswith(('index.html', 'app.js', 'pro_timeline.py', 'pro_timeline.pyc')):
                       blob += inner.read(n)
           assert b'proSection' in blob and b'normalize_pro_timeline' in blob, names
-          print('aba Pro no APK ok')
+          print('aba Manual no APK ok')
           PY
       - uses: actions/upload-artifact@v4
         with:

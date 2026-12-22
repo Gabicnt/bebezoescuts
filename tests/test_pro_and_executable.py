@@ -203,3 +203,31 @@ class RenderQueueTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ManualThumbTest(unittest.TestCase):
+    """Frame do preview/miniatura do Manual (/api/pro/thumb)."""
+
+    def test_thumb_frame_and_traversal(self) -> None:
+        import shutil
+        import subprocess
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("sem ffmpeg")
+        from scripts import server
+        from scripts.config import DIRS
+
+        raw = DIRS["brutos"] / "thumb-test.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+             "-i", "testsrc2=size=320x240:rate=10:duration=2",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", str(raw)],
+            check=True)
+        try:
+            thumb = server._pro_thumb("thumb-test.mp4", 0.5)
+            self.assertIsNotNone(thumb)
+            self.assertGreater(thumb.stat().st_size, 1000)
+            self.assertIsNone(server._pro_thumb("../ui/index.html", 0))
+            self.assertIsNone(server._pro_thumb("nao-existe.mp4", 0))
+        finally:
+            raw.unlink(missing_ok=True)

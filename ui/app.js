@@ -1112,6 +1112,7 @@ function openIosSheet(sel){
 function initIosSelects(){
   document.querySelectorAll("select").forEach(sel=>{
     if(iosSelectBtns.has(sel))return;
+    if(sel.closest(".pro-editor"))return; // Manual: select nativo de editor, sem sheet iOS
     const btn=document.createElement("button");btn.type="button";btn.className="iosSelectBtn";
     btn.setAttribute("aria-haspopup","listbox");
     btn.innerHTML='<span class="iosSelectVal"></span><svg width="11" height="16" viewBox="0 0 11 16" fill="none" aria-hidden="true"><path d="M2 5.5 5.5 2 9 5.5M2 10.5 5.5 14 9 10.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -1609,24 +1610,40 @@ function initYoutube() {
   });
 }
 
-/* --- Tab bar flutuante (mobile): scroll + lembrar aba --- */
+/* --- Abas Automático / Manual: fluxos separados, sem misturar controles.
+   Automático = etapas + monitor de sempre. Manual = editor de timeline
+   com áudio/formato/render próprios. --- */
+function setMode(mode) {
+  mode = mode === "manual" ? "manual" : "auto";
+  document.body.dataset.mode = mode;
+  $("autoView").hidden = mode !== "auto";
+  $("manualView").hidden = mode !== "manual";
+  document.querySelectorAll("[data-mode]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === mode);
+    b.setAttribute("aria-selected", String(b.dataset.mode === mode));
+  });
+  document.querySelectorAll("[data-mode-tab]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.modeTab === mode));
+  try { localStorage.setItem("bebezao-mode", mode); } catch (e) {}
+  if (mode === "manual" && typeof proRender === "function") proRender();
+  window.scrollTo({ top: 0 });
+}
+function initModeTabs() {
+  document.querySelectorAll("[data-mode]").forEach((b) =>
+    b.addEventListener("click", () => setMode(b.dataset.mode)));
+  setMode(localStorage.getItem("bebezao-mode") === "manual" ? "manual" : "auto");
+}
+
+/* --- Tab bar flutuante (mobile): Automático/Manual + atalhos do Automático --- */
 function initTabBar() {
   const bar = $("tabBar"); if (!bar) return;
-  const btns = [...bar.querySelectorAll("[data-tab]")];
-  const mark = (id) => btns.forEach((b) => b.classList.toggle("active", b.dataset.tab === id));
-  btns.forEach((b) => b.addEventListener("click", () => {
-    mark(b.dataset.tab);
-    try { localStorage.setItem("bebezao-last-tab", b.dataset.tab); } catch (e) {}
-    $(b.dataset.tab)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
-  }));
-  const last = localStorage.getItem("bebezao-last-tab");
-  mark(btns.some((b) => b.dataset.tab === last) ? last : "stepsPanel");
-  if ("IntersectionObserver" in window) {
-    const io = new IntersectionObserver((entries) => {
-      entries.forEach((en) => { if (en.isIntersecting) mark(en.target.id); });
-    }, { rootMargin: "-30% 0px -55% 0px" });
-    btns.forEach((b) => { const el = $(b.dataset.tab); if (el) io.observe(el); });
-  }
+  bar.querySelectorAll("[data-mode-tab]").forEach((b) =>
+    b.addEventListener("click", () => setMode(b.dataset.modeTab)));
+  bar.querySelectorAll("[data-tab]").forEach((b) =>
+    b.addEventListener("click", () => {
+      setMode("auto");
+      $(b.dataset.tab)?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    }));
 }
 
 /* --- Aparência Auto/Claro/Escuro (vale p/ todos os temas) --- */
@@ -1666,10 +1683,12 @@ initLyrics(); initYoutube(); initTabBar();
 loadStylePresets();
 setTimeout(() => { updateLivePreview(); schedulePlan(); }, 800);
 
-/* ===== Pro: timeline multitrilha (V1, legenda, zoom keyframes, SFX) =====
-   Estado local + localStorage; payload vai em pro_timeline e o backend
-   valida/clampa (scripts/pro_timeline.py). Preview aproxima o render:
-   clipe sob o playhead + legenda ativa + escala do zoom interpolado. */
+/* ===== Manual: editor de timeline (V1, legenda, zoom keyframes, SFX) =====
+   Aba separada do Automático: controles, áudio/formato e render próprios;
+   nada daqui entra no payload do Automático. Estado local + localStorage;
+   payload vai em pro_timeline e o backend valida/clampa
+   (scripts/pro_timeline.py). Preview: clipe sob o playhead (vídeo ou
+   frame do bruto via /api/pro/thumb) + legenda ativa + zoom interpolado. */
 const PRO_KEY = "bebezao-pro-timeline";
 let proState = { enabled: false, video_clips: [], captions: [], zoom_keyframes: [], sfx: [] };
 let proSel = null; // {kind: video|caption|zoom|sfx, index}
@@ -1689,13 +1708,19 @@ function proLoad() {
 function proSave() {
   try { localStorage.setItem(PRO_KEY, JSON.stringify(proState)); } catch (e) {}
 }
-function proDuration() {
-  let end = Number($("targetDuration")?.value) || 0;
+function proContentDuration() {
+  let end = 0;
   for (const c of proState.video_clips) end = Math.max(end, c.start + c.duration);
   for (const c of proState.captions) end = Math.max(end, c.end);
   for (const s of proState.sfx) end = Math.max(end, s.start + s.duration);
   for (const k of proState.zoom_keyframes) end = Math.max(end, k.time);
-  return Math.max(4, Math.ceil(end));
+  return end;
+}
+function proDuration() { // largura da régua (conteúdo + respiro)
+  return Math.max(10, Math.ceil(proContentDuration() + 2));
+}
+function proThumbUrl(source, t) {
+  return `/api/pro/thumb?source=${encodeURIComponent(source)}&t=${Math.max(0, t).toFixed(1)}`;
 }
 function proPx() { return Number($("proPxPerSec")?.value) || 48; }
 function proFmt(t) {
@@ -1718,16 +1743,22 @@ function proZoomAt(t) {
   return kfs[kfs.length - 1].value;
 }
 function proPayload() {
-  if (!proState.enabled) return null;
-  if (!proState.video_clips.length && !proState.captions.length &&
-      !proState.zoom_keyframes.length && !proState.sfx.length) return null;
-  return JSON.parse(JSON.stringify(proState));
+  // Só a aba Manual renderiza timeline; no Automático ela nem entra.
+  if (document.body.dataset.mode !== "manual") return null;
+  if (!proState.video_clips.length) return null;
+  const out = JSON.parse(JSON.stringify(proState));
+  out.enabled = true;
+  return out;
 }
 function proOnLibrary(data) {
   if ($("proRawSelect")) setSelectOptions($("proRawSelect"), data.raw_videos || [],
     (data.raw_videos || []).length ? null : "(nenhum bruto)");
   if ($("proSfxSelect")) setSelectOptions($("proSfxSelect"), data.audios || [],
     (data.audios || []).length ? null : "(nenhum áudio em musicas/)");
+  if ($("manualAudio")) setSelectOptions($("manualAudio"), data.audios || [],
+    (data.audios || []).length ? null : "(nenhum áudio em musicas/)");
+  if ($("manualPreset") && data.presets) setSelectOptions($("manualPreset"),
+    Object.entries(data.presets).map(([value, cfg]) => ({ value, label: cfg.label })));
   if (typeof syncIosSelects === "function") syncIosSelects();
 }
 
@@ -1744,8 +1775,14 @@ function proClipEl(kind, item, index, label) {
     el.innerHTML = "<span>◆</span>";
   } else {
     el.style.width = `${Math.max(18, dur * proPx())}px`;
-    el.innerHTML = `<span class="pro-clip-label"></span><span class="pro-trim" title="Arraste p/ durar mais"></span>`;
+    el.innerHTML = `<span class="pro-clip-label"></span>` +
+      (kind === "video" ? `<span class="pro-clip-dur">${dur.toFixed(1)}s · ${item.speed}x</span>` : "") +
+      `<span class="pro-trim" title="Arraste p/ ajustar a duração"></span>`;
     el.querySelector(".pro-clip-label").textContent = label;
+    if (kind === "video" && item.source) {
+      el.style.backgroundImage =
+        `linear-gradient(rgba(38,58,78,.55),rgba(38,58,78,.55)),url("${proThumbUrl(item.source, item.source_start || 0)}")`;
+    }
     el.title = `${label} · ${proFmt(start)} +${dur.toFixed(1)}s`;
   }
   el.dataset.kind = kind;
@@ -1756,11 +1793,14 @@ function proClipEl(kind, item, index, label) {
 
 function proRender() {
   if (!$("proTimeline")) return;
-  $("proEnabled").checked = !!proState.enabled;
-  $("proBody").hidden = !proState.enabled;
   const dur = proDuration();
   const width = Math.max(320, dur * proPx());
-  $("proTimeline").style.width = `${width + 92}px`;
+  const labelW = document.querySelector(".pro-track-label")?.offsetWidth || 118;
+  $("proTimeline").style.width = `${width + labelW}px`;
+  $("proTimeline").style.setProperty("--pro-px", `${proPx()}px`);
+  if ($("proSummary")) $("proSummary").textContent =
+    `${proState.video_clips.length} clipes · ${proState.captions.length} legendas · ` +
+    `${proState.zoom_keyframes.length} keyframes · ${proState.sfx.length} SFX · ${proContentDuration().toFixed(1)}s`;
   const ruler = $("proRuler");
   ruler.innerHTML = "";
   ruler.style.width = `${width}px`;
@@ -1895,7 +1935,7 @@ function proSyncPreview() {
   const playhead = $("proPlayhead");
   const labelW = document.querySelector(".pro-track-label")?.offsetWidth || 92;
   if (playhead) playhead.style.left = `${labelW + proPlayhead * proPx()}px`;
-  if ($("proTime")) $("proTime").textContent = `${proFmt(proPlayhead)} / ${proFmt(dur)}`;
+  if ($("proTime")) $("proTime").textContent = `${proFmt(proPlayhead)} / ${proFmt(proContentDuration())}`;
   const zoom = proZoomAt(proPlayhead);
   if ($("proZoomReadout")) $("proZoomReadout").textContent = `zoom ${zoom.toFixed(2)}x`;
   const cap = proState.captions.find((c) => proPlayhead >= c.start && proPlayhead < c.end);
@@ -1907,12 +1947,33 @@ function proSyncPreview() {
   const video = $("proPreview");
   if (!video) return;
   video.style.transform = `scale(${zoom})`;
+  const poster = $("proPreviewPoster");
+  if (poster) poster.style.transform = `scale(${zoom})`;
   const clip = proState.video_clips.find(
     (c) => proPlayhead >= c.start && proPlayhead < c.start + c.duration);
+  const empty = $("proPreviewEmpty");
+  if (empty) {
+    empty.hidden = !!clip;
+    empty.textContent = proState.video_clips.length
+      ? "Sem clipe no playhead (buraco vira preto no render)."
+      : "Timeline vazia — adicione um clipe na barra abaixo.";
+  }
   if (!clip) {
     if (proPreviewClipKey !== "") { video.pause(); video.removeAttribute("src"); video.load(); }
+    if (poster) { poster.hidden = true; poster.removeAttribute("src"); }
     proPreviewClipKey = "";
     return;
+  }
+  // Frame do bruto por baixo do vídeo: se o navegador não tiver o codec
+  // (ex.: WebKitGTK sem H.264), o preview mostra o frame em vez de preto.
+  if (poster) {
+    const wantPoster = proThumbUrl(clip.source,
+      clip.source_start + (proPlayhead - clip.start) * clip.speed);
+    if (poster.dataset.src !== wantPoster) {
+      poster.dataset.src = wantPoster;
+      poster.src = wantPoster;
+    }
+    poster.hidden = video.readyState >= 2 && video.videoWidth > 0 && !video.error;
   }
   const key = `${clip.source}@${clip.start}`;
   const wantTime = clip.source_start + (proPlayhead - clip.start) * clip.speed;
@@ -1920,7 +1981,9 @@ function proSyncPreview() {
     proPreviewClipKey = key;
     video.src = `/brutos/${clip.source.split("/").map(encodeURIComponent).join("/")}`;
     video.playbackRate = clip.speed;
-    video.addEventListener("loadedmetadata", () => { video.currentTime = wantTime; }, { once: true });
+    const seek = () => { try { video.currentTime = wantTime; } catch (e) {} };
+    video.addEventListener("loadedmetadata", seek, { once: true });
+    video.addEventListener("canplay", seek, { once: true });
   } else if (!proPlaying && Math.abs(video.currentTime - wantTime) > 0.25) {
     video.currentTime = wantTime;
   }
@@ -1930,15 +1993,15 @@ function proSyncPreview() {
 
 function proSetPlaying(on) {
   proPlaying = on;
-  $("proPlay").textContent = on ? "⏸ Pausar" : "▶ Play";
+  $("proPlay").textContent = on ? "⏸" : "▶";
   if (on) {
-    if (proPlayhead >= proDuration() - 0.05) proPlayhead = 0;
+    if (proPlayhead >= proContentDuration() - 0.05) proPlayhead = 0;
     proPlayStartedAt = performance.now();
     proPlayStartedFrom = proPlayhead;
     const tick = () => {
       if (!proPlaying) return;
       proPlayhead = proPlayStartedFrom + (performance.now() - proPlayStartedAt) / 1000;
-      if (proPlayhead >= proDuration()) { proPlayhead = proDuration(); proSetPlaying(false); }
+      if (proPlayhead >= proContentDuration()) { proPlayhead = proContentDuration(); proSetPlaying(false); }
       proSyncPreview();
       if (proPlaying) proPlayRaf = requestAnimationFrame(tick);
     };
@@ -1956,7 +2019,7 @@ async function proRefreshQueue() {
     const data = await (await fetch("/api/render/queue")).json();
     const jobs = data.jobs || [];
     if (!jobs.length) {
-      list.innerHTML = '<li class="muted">Fila vazia. Um render por vez; o resto espera aqui.</li>';
+      list.innerHTML = '<li class="pro-queue-empty">Fila vazia. Um render por vez; o resto espera aqui.</li>';
       return;
     }
     list.innerHTML = "";
@@ -1964,20 +2027,20 @@ async function proRefreshQueue() {
       const li = document.createElement("li");
       const label = job.status === "queued" || job.queue_position > 0
         ? `fila #${job.queue_position}` : job.status;
-      li.innerHTML = `<span><b></b> <small class="muted"></small></span>`;
+      li.innerHTML = `<span><b></b> <small></small></span>`;
       li.querySelector("b").textContent = job.project_name || job.job_id;
       li.querySelector("small").textContent =
         `${label} · ${job.stage || ""} · ${Math.round(job.progress || 0)}%` +
         (job.error ? ` · ${job.error}` : "");
       if (job.output_url) {
         const btn = document.createElement("button");
-        btn.type = "button"; btn.className = "btn btn-mini"; btn.textContent = "Ver";
-        btn.onclick = () => { $("previewPlayer").src = job.output_url; };
+        btn.type = "button"; btn.className = "pro-btn"; btn.textContent = "Ver";
+        btn.onclick = () => window.open(job.output_url, "_blank");
         li.appendChild(btn);
       }
       if (["queued", "running"].includes(job.status) || job.queue_position > 0) {
         const btn = document.createElement("button");
-        btn.type = "button"; btn.className = "btn btn-mini"; btn.textContent = "Cancelar";
+        btn.type = "button"; btn.className = "pro-btn"; btn.textContent = "Cancelar";
         btn.onclick = async () => {
           await fetch(`/api/jobs/${job.job_id}/cancel`, { method: "POST" });
           proRefreshQueue();
@@ -1992,11 +2055,17 @@ async function proRefreshQueue() {
 function initPro() {
   if (!$("proSection")) return;
   proLoad();
-  $("proEnabled").addEventListener("change", (e) => {
-    proState.enabled = e.target.checked;
-    proRender();
-  });
   $("proPxPerSec").addEventListener("input", proRender);
+  const jumpClip = (dir) => {
+    const starts = proState.video_clips.map((c) => c.start).sort((x, y) => x - y);
+    const target = dir > 0
+      ? starts.find((t) => t > proPlayhead + 0.01)
+      : [...starts].reverse().find((t) => t < proPlayhead - 0.01);
+    proPlayhead = target != null ? target : (dir > 0 ? proContentDuration() : 0);
+    proSyncPreview();
+  };
+  $("proPrev").onclick = () => jumpClip(-1);
+  $("proNext").onclick = () => jumpClip(1);
   $("proPlay").onclick = () => proSetPlaying(!proPlaying);
   $("proStop").onclick = () => { proSetPlaying(false); proPlayhead = 0; proSyncPreview(); };
   $("proRuler").addEventListener("pointerdown", (ev) => {
@@ -2017,11 +2086,10 @@ function initPro() {
     proRender();
   };
   $("proAutoCuts").onclick = () => {
-    const raws = [...$("rawVideosList").querySelectorAll("input:checked")].map((cb) => cb.value);
-    const pool = raws.length ? raws : ($("proRawSelect").value ? [$("proRawSelect").value] : []);
-    if (!pool.length) { $("proMsg").textContent = "Selecione/envie vídeos brutos primeiro."; return; }
-    const total = Math.max(3, Number($("targetDuration").value) || 20);
-    const cut = Math.max(0.5, Number($("minCutDur").value) || 0.9);
+    const pool = $("proRawSelect").value ? [$("proRawSelect").value] : [];
+    if (!pool.length) { $("proMsg").textContent = "Envie um vídeo bruto primeiro."; return; }
+    const total = Math.max(3, Number($("proAutoTotal").value) || 20);
+    const cut = Math.max(0.3, Number($("proAutoCut").value) || 0.9);
     proState.video_clips = [];
     let t = 0, i = 0;
     while (t < total - 0.01) {
@@ -2038,17 +2106,11 @@ function initPro() {
     proRender();
   };
   $("proAddCaption").onclick = () => {
-    const subs = typeof readSubsTable === "function" ? readSubsTable() : [];
-    if (subs.length && !proState.captions.length) {
-      proState.captions = subs.map((c) => ({ start: c.start, end: c.end, text: c.text }));
-      $("proMsg").textContent = `${subs.length} legendas importadas da tabela de letra.`;
-    } else {
-      proState.captions.push({
-        start: Math.round(proPlayhead * 100) / 100,
-        end: Math.round((proPlayhead + 2) * 100) / 100, text: "nova legenda",
-      });
-      proSel = { kind: "caption", index: proState.captions.length - 1 };
-    }
+    proState.captions.push({
+      start: Math.round(proPlayhead * 100) / 100,
+      end: Math.round((proPlayhead + 2) * 100) / 100, text: "nova legenda",
+    });
+    proSel = { kind: "caption", index: proState.captions.length - 1 };
     proSortAll(); proRender();
   };
   $("proAddKeyframe").onclick = () => {
@@ -2135,8 +2197,19 @@ function initPro() {
   insp("proInspEasing", (item, el) => { item.easing = el.value; });
   insp("proInspVolume", (item, el) => { item.volume = Math.min(2, Math.max(0, Number(el.value) || 0)); });
   $("proEnqueue").onclick = async () => {
-    const payload = collectRenderPayload();
-    if (!payload.audio_file) { $("proMsg").textContent = "Escolha o áudio primeiro."; return; }
+    const pro = proPayload();
+    if (!pro) { $("proMsg").textContent = "Adicione pelo menos um clipe na V1."; return; }
+    const payload = {
+      audio_file: $("manualAudio").value,
+      project_name: $("manualProject").value || "manual",
+      preset_key: $("manualPreset").value || undefined,
+      fps: Number($("manualFps").value) || 30,
+      audio_start: 0,
+      target_duration: Math.max(3, proContentDuration()),
+      raw_videos: [...new Set(proState.video_clips.map((c) => c.source))],
+      pro_timeline: pro,
+    };
+    if (!payload.audio_file) { $("proMsg").textContent = "Escolha o áudio no topo do Manual."; return; }
     const res = await fetch("/api/render", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -2148,14 +2221,33 @@ function initPro() {
     proRefreshQueue();
   };
   document.addEventListener("keydown", (e) => {
-    if (!proState.enabled || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
-    if (e.code === "Space" && $("proSection").contains(document.activeElement)) {
-      e.preventDefault(); proSetPlaying(!proPlaying);
+    if (document.body.dataset.mode !== "manual") return;
+    if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || "")) return;
+    if (e.code === "Space") { e.preventDefault(); proSetPlaying(!proPlaying); }
+    else if (e.key === "Delete" || e.key === "Backspace") { if (proSel) $("proDelete").click(); }
+    else if (e.key === "s" || e.key === "S") $("proSplit").click();
+    else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      e.preventDefault();
+      const step = (e.shiftKey ? 1 : 0.1) * (e.key === "ArrowRight" ? 1 : -1);
+      proPlayhead = Math.max(0, Math.min(proContentDuration(), proPlayhead + step));
+      proSyncPreview();
     }
-    if ((e.key === "Delete" || e.key === "Backspace") && proSel) $("proDelete").click();
+    else if (e.key === "Home") { proPlayhead = 0; proSyncPreview(); }
   });
+  // Preview: vídeo sem codec/erro -> fica o frame (poster) por baixo.
+  const pv = $("proPreview");
+  const syncPoster = () => {
+    const poster = $("proPreviewPoster");
+    if (poster && poster.src) {
+      poster.hidden = pv.readyState >= 2 && pv.videoWidth > 0 && !pv.error;
+    }
+  };
+  pv.addEventListener("loadeddata", syncPoster);
+  pv.addEventListener("canplay", syncPoster);
+  pv.addEventListener("error", syncPoster, true);
   proRender();
   proRefreshQueue();
   setInterval(proRefreshQueue, 3000);
 }
 initPro();
+initModeTabs(); // depois do Manual existir (proRender)

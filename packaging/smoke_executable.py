@@ -83,8 +83,10 @@ def main() -> None:
 
             with urllib.request.urlopen(f"http://127.0.0.1:{args.port}/", timeout=10) as resp:
                 ui = resp.read().decode("utf-8", "replace")
-            assert "proSection" in ui and "Timeline multitrilha" in ui, "UI sem aba Pro"
-            print("UI com aba Pro ok")
+            assert "proSection" in ui and "Timeline multitrilha" in ui, "UI sem aba Manual"
+            assert 'data-mode="auto"' in ui and 'data-mode="manual"' in ui, "UI sem abas Automático/Manual"
+            assert "Automático" in ui and "Manual" in ui, "abas sem nome"
+            print("UI com abas Automático/Manual ok")
 
             preset = json.loads((data / "presets" / "yabujin.json").read_text(encoding="utf-8"))
             assert preset != {"velho": True}, "preset oficial nao atualizou"
@@ -102,7 +104,7 @@ def main() -> None:
             assert health2["instance_id"] == health["instance_id"]
             print("segunda abertura reusou sem matar ok")
 
-            # Midia sintetica + render curto pela Timeline Pro.
+            # Midia sintetica + render curto pela timeline do Manual.
             (data / "musicas").mkdir(exist_ok=True)
             (data / "brutos").mkdir(exist_ok=True)
             subprocess.run(
@@ -121,6 +123,12 @@ def main() -> None:
                  "-c:v", "libx264", "-pix_fmt", "yuv420p", str(data / "brutos" / "clipe.mp4")],
                 check=True,
             )
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{args.port}/api/pro/thumb?source=clipe.mp4&t=1", timeout=20) as resp:
+                frame = resp.read()
+            assert resp.headers.get_content_type() == "image/jpeg" and len(frame) > 1000, "thumb do Manual falhou"
+            print("thumb do preview Manual ok", len(frame), "bytes")
+
             _s, job = http_json(
                 f"http://127.0.0.1:{args.port}/api/render",
                 {

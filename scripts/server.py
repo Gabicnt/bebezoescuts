@@ -7,6 +7,7 @@ nada aqui assume disco/letra fixa.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import inspect
 import json
@@ -260,6 +261,44 @@ def _resolve_raw_video(rel: str) -> Optional[Path]:
         return None
     return target
 
+
+def _pro_thumb(source_rel: str, t: float) -> Path | None:
+    """Frame JPEG de um bruto em t segundos (preview/miniatura do Manual).
+
+    Cache em temp/pro-thumbs por (arquivo, mtime, t arredondado a 0,5s).
+    None se o bruto não existir ou o ffmpeg falhar — a UI cai no preto
+    honesto com aviso, sem inventar imagem.
+    """
+    target = _resolve_raw_video(source_rel)
+    if target is None:
+        return None
+    t = max(0.0, min(float(t or 0), 86400.0))
+    bucket = round(t * 2) / 2
+    key = hashlib.sha256(
+        f"{target}|{target.stat().st_mtime_ns}|{bucket}".encode()).hexdigest()[:24]
+    cache_dir = DIRS["temp"] / "pro-thumbs"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out = cache_dir / f"{key}.jpg"
+    if out.is_file() and out.stat().st_size > 0:
+        return out
+    ffmpeg_bin, _ = resolve_ffmpeg_binaries()
+    if not ffmpeg_bin:
+        return None
+    tmp = out.with_suffix(".tmp.jpg")
+    try:
+        proc = subprocess.run(
+            [ffmpeg_bin, "-hide_banner", "-loglevel", "error",
+             "-ss", f"{bucket:.2f}", "-i", str(target),
+             "-frames:v", "1", "-vf", "scale=640:-2", "-q:v", "4",
+             "-y", str(tmp)],
+            capture_output=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if proc.returncode != 0 or not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        return None
+    tmp.replace(out)
+    return out
 
 def _extras_fn(name: str):
     return getattr(_extras, name, None) if _extras is not None else None
@@ -571,6 +610,19 @@ class StudioHandler(BaseHTTPRequestHandler):
                 self.send_error(HTTPStatus.NOT_FOUND)
                 return
             self._send_file(target)
+            return
+
+        if path == "/api/pro/thumb":
+            qs = urllib.parse.parse_qs(parsed.query)
+            try:
+                t = float(qs.get("t", ["0"])[0] or 0)
+            except ValueError:
+                t = 0.0
+            thumb = _pro_thumb(qs.get("source", [""])[0], t)
+            if thumb is None:
+                self._send_json({"error": "frame nao disponivel"}, status=404)
+                return
+            self._send_file(thumb, "image/jpeg")
             return
 
         if path == "/api/health":

@@ -25,7 +25,13 @@
     </div>
   </header>
 
-  <main class="layout">
+  <nav class="mode-tabs" role="tablist" aria-label="Modo de edição">
+    <button type="button" role="tab" data-mode="auto" class="active" aria-selected="true">Automático</button>
+    <button type="button" role="tab" data-mode="manual" aria-selected="false">Manual</button>
+    <span class="mode-hint" id="modeHint">Fluxo normal: mídia, letra, preset e render automático.</span>
+  </nav>
+
+  <main class="layout" id="autoView">
     <section class="panel form-panel" id="stepsPanel">      <div class="quick-profiles">
         <span class="label-inline">Perfis:</span>
         <button type="button" id="btnProfileP2" class="btn btn-pill">4:5 Minimalista</button>
@@ -205,96 +211,6 @@
         </section>
 
         
-        <section class="step-card" id="proSection">
-          <div class="step-header">
-            <div>
-              <h2>Pro — Timeline multitrilha</h2>
-              <p class="step-desc">Clipes na mão, legenda, zoom por keyframes e SFX. Ligada, ela manda no render; desligada, vale o automático de sempre.</p>
-            </div>
-            <label class="checkbox-label pro-toggle"><input type="checkbox" id="proEnabled" /> Usar Timeline Pro</label>
-          </div>
-
-          <div id="proBody" hidden>
-            <div class="pro-preview-wrap">
-              <video id="proPreview" class="pro-preview" playsinline preload="metadata" muted></video>
-              <div id="proPreviewCaption" class="pro-preview-caption" hidden></div>
-              <div class="pro-transport">
-                <button type="button" id="proPlay" class="btn btn-mini btn-accent-soft">▶ Play</button>
-                <button type="button" id="proStop" class="btn btn-mini">■</button>
-                <span id="proTime" class="tt-timecode">00:00.0 / 00:00.0</span>
-                <span id="proZoomReadout" class="badge badge-info">zoom 1.00x</span>
-              </div>
-            </div>
-
-            <div class="pro-toolbar">
-              <select id="proRawSelect" aria-label="Vídeo bruto p/ adicionar"></select>
-              <button type="button" id="proAddClip" class="btn btn-mini">+ Clipe</button>
-              <button type="button" id="proAutoCuts" class="btn btn-mini">Cortes automáticos</button>
-              <button type="button" id="proAddCaption" class="btn btn-mini">+ Legenda</button>
-              <button type="button" id="proAddKeyframe" class="btn btn-mini">◆ Keyframe zoom</button>
-              <select id="proSfxSelect" aria-label="Áudio p/ SFX"></select>
-              <button type="button" id="proAddSfx" class="btn btn-mini">+ SFX</button>
-              <button type="button" id="proSplit" class="btn btn-mini">✂ Dividir no playhead</button>
-              <button type="button" id="proDuplicate" class="btn btn-mini">Duplicar</button>
-              <button type="button" id="proDelete" class="btn btn-mini btn-danger-soft">Apagar</button>
-              <label class="checkbox-label"><input type="checkbox" id="proSnap" checked /> Snap</label>
-              <label class="pro-zoomctl">Zoom timeline
-                <input type="range" id="proPxPerSec" min="14" max="160" step="2" value="48" />
-              </label>
-            </div>
-
-            <div class="pro-timeline-scroll" id="proScroll">
-              <div class="pro-timeline" id="proTimeline">
-                <div class="pro-row pro-ruler-row">
-                  <div class="pro-track-label">Tempo</div>
-                  <div class="pro-lane pro-ruler" id="proRuler"></div>
-                </div>
-                <div class="pro-row">
-                  <div class="pro-track-label">V1 · Vídeo</div>
-                  <div class="pro-lane" id="proLaneVideo" data-lane="video"></div>
-                </div>
-                <div class="pro-row">
-                  <div class="pro-track-label">Legenda</div>
-                  <div class="pro-lane" id="proLaneCaption" data-lane="caption"></div>
-                </div>
-                <div class="pro-row">
-                  <div class="pro-track-label">Zoom ◆</div>
-                  <div class="pro-lane pro-lane-kf" id="proLaneZoom" data-lane="zoom"></div>
-                </div>
-                <div class="pro-row">
-                  <div class="pro-track-label">SFX</div>
-                  <div class="pro-lane" id="proLaneSfx" data-lane="sfx"></div>
-                </div>
-                <div class="pro-playhead" id="proPlayhead"><div class="tt-playhead-knob"></div></div>
-              </div>
-            </div>
-
-            <div class="pro-inspector" id="proInspector">
-              <p class="muted" id="proInspectorEmpty">Selecione um clipe, legenda, keyframe ou SFX p/ editar. Arraste p/ mover, borda direita p/ durar mais.</p>
-              <div class="grid-3" id="proInspectorFields" hidden>
-                <div class="field"><label for="proInspLabel">Nome/texto</label><input type="text" id="proInspLabel" /></div>
-                <div class="field"><label for="proInspStart">Início (s)</label><input type="number" id="proInspStart" min="0" step="0.1" /></div>
-                <div class="field"><label for="proInspDuration">Duração (s)</label><input type="number" id="proInspDuration" min="0.1" step="0.1" /></div>
-                <div class="field" data-insp="video"><label for="proInspSourceStart">Começa no bruto (s)</label><input type="number" id="proInspSourceStart" min="0" step="0.1" /></div>
-                <div class="field" data-insp="video"><label for="proInspSpeed">Velocidade (x)</label><input type="number" id="proInspSpeed" min="0.25" max="4" step="0.05" /></div>
-                <div class="field" data-insp="zoom"><label for="proInspZoom">Zoom (x)</label><input type="number" id="proInspZoom" min="1" max="3" step="0.05" /></div>
-                <div class="field" data-insp="zoom"><label for="proInspEasing">Curva até o próximo</label>
-                  <select id="proInspEasing"><option value="linear">Linear</option><option value="ease_in_out">Suave</option><option value="step">Seco (step)</option></select></div>
-                <div class="field" data-insp="sfx"><label for="proInspVolume">Volume SFX</label><input type="number" id="proInspVolume" min="0" max="2" step="0.05" /></div>
-              </div>
-            </div>
-
-            <div class="pro-queue">
-              <div class="monitor-head">
-                <h3>Fila de render</h3>
-                <button type="button" id="proEnqueue" class="btn btn-mini btn-accent-soft">+ Adicionar render atual à fila</button>
-              </div>
-              <ul id="proQueueList" class="render-list"><li class="muted">Fila vazia. Um render por vez; o resto espera aqui.</li></ul>
-            </div>
-            <p class="muted" id="proMsg" aria-live="polite"></p>
-          </div>
-        </section>
-
         <section class="step-card">
           <div class="step-header">
             <div>
@@ -722,10 +638,135 @@
     </aside>
   </main>
 
+
+  <!-- MANUAL: editor de timeline (separado do fluxo Automático) -->
+  <main class="manual-layout" id="manualView" hidden>
+    <section class="pro-editor" id="proSection" aria-label="Manual — Timeline multitrilha">
+      <div class="pro-menubar">
+        <span class="pro-appname">Manual</span>
+        <label class="pro-menu-field">Projeto
+          <input type="text" id="manualProject" placeholder="nome do projeto" /></label>
+        <label class="pro-menu-field">Áudio
+          <select id="manualAudio" aria-label="Áudio do render manual"></select></label>
+        <label class="pro-menu-field">Formato
+          <select id="manualPreset" aria-label="Formato do render manual"></select></label>
+        <label class="pro-menu-field pro-menu-fps">FPS
+          <select id="manualFps" aria-label="FPS do render manual">
+            <option value="24">24</option><option value="30" selected>30</option><option value="60">60</option>
+          </select></label>
+        <span class="pro-spacer"></span>
+        <button type="button" id="proEnqueue" class="pro-btn pro-btn-render" title="Renderizar a timeline (entra na fila)">Renderizar</button>
+      </div>
+
+      <div id="proBody">
+        <div class="pro-workspace">
+          <div class="pro-panel pro-preview-panel">
+            <div class="pro-panel-head"><span>Pré-visualização</span><span id="proZoomReadout" class="pro-readout">zoom 1.00x</span></div>
+            <div class="pro-stage" id="proStage">
+              <img id="proPreviewPoster" class="pro-preview-poster" alt="" hidden />
+              <video id="proPreview" class="pro-preview" playsinline preload="metadata" muted></video>
+              <div id="proPreviewEmpty" class="pro-preview-empty">Timeline vazia — adicione um clipe na barra abaixo.</div>
+              <div id="proPreviewCaption" class="pro-preview-caption" hidden></div>
+            </div>
+            <div class="pro-transport">
+              <button type="button" id="proPrev" class="pro-btn pro-btn-icon" title="Clipe anterior">⏮</button>
+              <button type="button" id="proPlay" class="pro-btn pro-btn-icon" title="Play/Pause (Espaço)">▶</button>
+              <button type="button" id="proStop" class="pro-btn pro-btn-icon" title="Parar e voltar ao início">■</button>
+              <button type="button" id="proNext" class="pro-btn pro-btn-icon" title="Próximo clipe">⏭</button>
+              <span id="proTime" class="pro-timecode">00:00.0 / 00:00.0</span>
+            </div>
+          </div>
+
+          <aside class="pro-panel pro-inspector" id="proInspector">
+            <div class="pro-panel-head"><span>Propriedades</span></div>
+            <p class="pro-insp-empty" id="proInspectorEmpty">Nada selecionado.<br />Clique num clipe, legenda, keyframe ou SFX.<br /><br />Arrastar move · borda direita ajusta a duração.</p>
+            <div class="pro-insp-fields" id="proInspectorFields" hidden>
+              <div class="pro-prop"><label for="proInspLabel">Nome/texto</label><input type="text" id="proInspLabel" /></div>
+              <div class="pro-prop"><label for="proInspStart">Início (s)</label><input type="number" id="proInspStart" min="0" step="0.1" /></div>
+              <div class="pro-prop"><label for="proInspDuration">Duração (s)</label><input type="number" id="proInspDuration" min="0.1" step="0.1" /></div>
+              <div class="pro-prop" data-insp="video"><label for="proInspSourceStart">Começa no bruto (s)</label><input type="number" id="proInspSourceStart" min="0" step="0.1" /></div>
+              <div class="pro-prop" data-insp="video"><label for="proInspSpeed">Velocidade (x)</label><input type="number" id="proInspSpeed" min="0.25" max="4" step="0.05" /></div>
+              <div class="pro-prop" data-insp="zoom"><label for="proInspZoom">Zoom (x)</label><input type="number" id="proInspZoom" min="1" max="3" step="0.05" /></div>
+              <div class="pro-prop" data-insp="zoom"><label for="proInspEasing">Curva até o próximo</label>
+                <select id="proInspEasing"><option value="linear">Linear</option><option value="ease_in_out">Suave</option><option value="step">Seco (step)</option></select></div>
+              <div class="pro-prop" data-insp="sfx"><label for="proInspVolume">Volume SFX</label><input type="number" id="proInspVolume" min="0" max="2" step="0.05" /></div>
+            </div>
+          </aside>
+        </div>
+
+        <div class="pro-panel pro-timeline-panel">
+          <div class="pro-panel-head"><span>Timeline multitrilha</span><span class="pro-readout" id="proSummary"></span></div>
+          <div class="pro-toolbar">
+            <span class="pro-toolgroup">
+              <select id="proRawSelect" aria-label="Vídeo bruto p/ adicionar"></select>
+              <button type="button" id="proAddClip" class="pro-btn" title="Adicionar clipe no fim da V1">+ Clipe</button>
+              <button type="button" id="proAutoCuts" class="pro-btn" title="Gerar cortes do bruto selecionado">Cortes automáticos</button>
+              <label class="pro-menu-field" title="Duração total dos cortes automáticos">total <input type="number" id="proAutoTotal" min="3" max="180" step="1" value="20" style="width:58px" />s</label>
+              <label class="pro-menu-field" title="Duração de cada corte">corte <input type="number" id="proAutoCut" min="0.3" max="10" step="0.1" value="0.9" style="width:58px" />s</label>
+            </span>
+            <span class="pro-toolsep"></span>
+            <span class="pro-toolgroup">
+              <button type="button" id="proAddCaption" class="pro-btn" title="Legenda no playhead">+ Legenda</button>
+              <button type="button" id="proAddKeyframe" class="pro-btn" title="Keyframe de zoom no playhead">◆ Zoom</button>
+            </span>
+            <span class="pro-toolsep"></span>
+            <span class="pro-toolgroup">
+              <select id="proSfxSelect" aria-label="Áudio p/ SFX"></select>
+              <button type="button" id="proAddSfx" class="pro-btn" title="SFX no playhead">+ SFX</button>
+            </span>
+            <span class="pro-toolsep"></span>
+            <span class="pro-toolgroup">
+              <button type="button" id="proSplit" class="pro-btn" title="Dividir clipe no playhead (S)">✂ Dividir</button>
+              <button type="button" id="proDuplicate" class="pro-btn" title="Duplicar selecionado">Duplicar</button>
+              <button type="button" id="proDelete" class="pro-btn" title="Apagar selecionado (Del)">Apagar</button>
+            </span>
+            <span class="pro-spacer"></span>
+            <label class="pro-check" title="Grudar nas bordas dos clipes"><input type="checkbox" id="proSnap" checked /> Snap</label>
+            <label class="pro-zoomctl" title="Zoom da timeline">−
+              <input type="range" id="proPxPerSec" min="14" max="160" step="2" value="48" /> +</label>
+          </div>
+          <div class="pro-timeline-scroll" id="proScroll">
+            <div class="pro-timeline" id="proTimeline">
+              <div class="pro-row pro-ruler-row">
+                <div class="pro-track-label pro-ruler-label"></div>
+                <div class="pro-lane pro-ruler" id="proRuler"></div>
+              </div>
+              <div class="pro-row">
+                <div class="pro-track-label"><span class="pro-track-tag tag-video">V1</span> Vídeo</div>
+                <div class="pro-lane" id="proLaneVideo" data-lane="video"></div>
+              </div>
+              <div class="pro-row">
+                <div class="pro-track-label"><span class="pro-track-tag tag-caption">T1</span> Legenda</div>
+                <div class="pro-lane" id="proLaneCaption" data-lane="caption"></div>
+              </div>
+              <div class="pro-row">
+                <div class="pro-track-label"><span class="pro-track-tag tag-zoom">FX</span> Zoom</div>
+                <div class="pro-lane pro-lane-kf" id="proLaneZoom" data-lane="zoom"></div>
+              </div>
+              <div class="pro-row">
+                <div class="pro-track-label"><span class="pro-track-tag tag-sfx">A1</span> SFX</div>
+                <div class="pro-lane" id="proLaneSfx" data-lane="sfx"></div>
+              </div>
+              <div class="pro-playhead" id="proPlayhead"><div class="pro-playhead-knob"></div></div>
+            </div>
+          </div>
+          <div class="pro-statusbar">
+            <span id="proMsg" aria-live="polite"></span>
+            <span class="pro-hints">Espaço play · ←/→ 0,1s (Shift 1s) · S dividir · Del apagar</span>
+          </div>
+        </div>
+
+        <div class="pro-panel pro-queue">
+          <div class="pro-panel-head"><span>Fila de render</span></div>
+          <ul id="proQueueList" class="pro-queue-list"><li class="pro-queue-empty">Fila vazia. Um render por vez; o resto espera aqui.</li></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
   <nav id="tabBar" class="tab-bar" aria-label="Seções">
-    <button type="button" data-tab="stepsPanel">Etapas</button>
-    <button type="button" data-tab="lyricsSection">Letra</button>
-    <button type="button" data-tab="proSection">Pro</button>
+    <button type="button" data-mode-tab="auto">Automático</button>
+    <button type="button" data-mode-tab="manual">Manual</button>
     <button type="button" data-tab="livePreviewCard">Preview</button>
     <button type="button" data-tab="renderMonitorCard">Render</button>
   </nav>
