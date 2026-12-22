@@ -86,6 +86,10 @@ def main() -> None:
             assert "proSection" in ui and "Timeline multitrilha" in ui, "UI sem aba Manual"
             assert 'data-mode="auto"' in ui and 'data-mode="manual"' in ui, "UI sem abas Automático/Manual"
             assert "Automático" in ui and "Manual" in ui, "abas sem nome"
+            assert "btnOpenManual" in ui and "Gerar e editar no Manual" in ui, \
+                "UI sem botão de gerar projeto p/ o Manual"
+            assert "btnBackAuto" in ui and "sfxFile" in ui, \
+                "UI sem voltar ao Automático / SFX nos cortes"
             print("UI com abas Automático/Manual ok")
 
             preset = json.loads((data / "presets" / "noticia-limpa.json").read_text(encoding="utf-8"))
@@ -129,31 +133,40 @@ def main() -> None:
             assert resp.headers.get_content_type() == "image/jpeg" and len(frame) > 1000, "thumb do Manual falhou"
             print("thumb do preview Manual ok", len(frame), "bytes")
 
-            _s, job = http_json(
-                f"http://127.0.0.1:{args.port}/api/render",
-                {
+            # Fluxo Mateus: Automático gera projeto editável p/ o Manual.
+            (data / "musicas" / "legenda.srt").write_text(
+                "1\n00:00:00,000 --> 00:00:01,500\nprimeira frase\n\n"
+                "2\n00:00:01,500 --> 00:00:03,000\nsegunda frase\n",
+                encoding="utf-8")
+            _s, generated = http_json(
+                f"http://127.0.0.1:{args.port}/api/project/from-auto",
+                {"params": {
                     "audio_file": "musica.wav",
-                    "project_name": "smoke-pro",
+                    "srt_file": "legenda.srt",
+                    "sfx_file": "whoosh.wav",
+                    "project_name": "smoke-auto-manual",
                     "target_duration": 3,
                     "preset_key": "9_16_turbo",
-                    "subtitle_mode": "normal",
-                    "pro_timeline": {
-                        "enabled": True,
-                        "video_clips": [
-                            {"source": "clipe.mp4", "start": 0, "duration": 1.5,
-                             "source_start": 0.5, "speed": 1},
-                            {"source": "clipe.mp4", "start": 1.5, "duration": 1.5,
-                             "source_start": 3, "speed": 1.5},
-                        ],
-                        "captions": [{"start": 0, "end": 3, "text": "smoke pro"}],
-                        "zoom_keyframes": [
-                            {"time": 0, "value": 1.0, "easing": "ease_in_out"},
-                            {"time": 3, "value": 1.35},
-                        ],
-                        "sfx": [{"source": "whoosh.wav", "start": 1.0,
-                                 "duration": 0.8, "volume": 0.5}],
-                    },
-                },
+                    "raw_videos": ["clipe.mp4"],
+                    "sync_mode": "srt",
+                    "min_cut_dur": 0.85,
+                    "anti_dirty_cut": False,
+                    "seed": 7,
+                    "effects": {"zoom": True},
+                }},
+            )
+            pro = generated["pro_timeline"]
+            assert len(pro["video_clips"]) >= 2, pro
+            assert len(pro["captions"]) == 2, pro
+            assert pro["zoom_keyframes"], pro
+            assert len(pro["sfx"]) == len(pro["video_clips"]) - 1, pro
+            assert generated["params"]["effects"]["zoom"] is False, generated
+            print("projeto do Automático gerado ok:", generated["summary"])
+
+            # Renderiza a timeline gerada com o snapshot de parâmetros.
+            _s, job = http_json(
+                f"http://127.0.0.1:{args.port}/api/render",
+                {**generated["params"], "pro_timeline": pro},
             )
             job_id = job["job_id"]
             deadline = time.time() + 240

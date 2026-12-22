@@ -53,7 +53,7 @@ from scripts.config import (
 from scripts.media_analyzer import load_video_exclusions, probe_media, save_video_exclusions
 from scripts.pro_timeline import normalize_pro_timeline, pro_summary
 from scripts.process_utils import cleanup_temp_dir, resolve_ffmpeg_binaries
-from scripts.render_engine import RenderJobState, run_render_pipeline
+from scripts.render_engine import RenderJobState, generate_auto_project, run_render_pipeline
 from scripts.whisper_external import transcribe_external, whisper_info
 
 try:  # scripts/extras.py (port Bebezão): opcional, server sobe sem ele.
@@ -980,6 +980,27 @@ class StudioHandler(BaseHTTPRequestHandler):
             if name:
                 _delete_single_preset_file(name)
             self._send_json({"ok": True, "user_presets": _load_user_presets()})
+            return
+
+        if path == "/api/project/from-auto":
+            # Automático -> projeto editável do Manual (sem renderizar):
+            # mesmos parâmetros, timeline gerada pelo planejamento real.
+            try:
+                body = self._read_json_body()
+            except (json.JSONDecodeError, ValueError):
+                self._send_json({"error": "JSON invalido"}, status=400)
+                return
+            params = body.get("params") if isinstance(body.get("params"), dict) else body
+            try:
+                result = generate_auto_project(params)
+            except (ValueError, FileNotFoundError) as exc:
+                self._send_json({"error": str(exc)}, status=400)
+                return
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(
+                    {"error": f"Nao deu p/ gerar o projeto: {exc}"}, status=500)
+                return
+            self._send_json(result)
             return
 
         if path == "/api/pro/validate":

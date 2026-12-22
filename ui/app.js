@@ -133,6 +133,7 @@ async function loadLibrary() {
   setSelectOptions($("audioFile"), data.audios, data.audios.length ? null : "(nenhum audio em musicas\\)");
   setSelectOptions($("srtFile"), data.srts, "(sem legenda .srt)");
   setSelectOptions($("kickFile"), data.audios, "(usar audio principal como guia)");
+  if ($("sfxFile")) setSelectOptions($("sfxFile"), data.audios, "(sem SFX gerado)");
   setSelectOptions($("exVideoSelect"), data.raw_videos, data.raw_videos.length ? null : "(nenhum vídeo em brutos\\)");
   setSelectOptions($("coverFile"), data.covers, "(sem imagem de capa)");
 
@@ -1196,6 +1197,7 @@ function collectRenderPayload() {
     audio_file: $("audioFile").value,
     srt_file: $("srtFile").value,
     kick_file: $("kickFile").value,
+    sfx_file: $("sfxFile")?.value || "",
     project_name: $("projectName").value,
     audio_start: Number($("audioStart").value),
     target_duration: Number($("targetDuration").value),
@@ -1690,7 +1692,9 @@ setTimeout(() => { updateLivePreview(); schedulePlan(); }, 800);
    (scripts/pro_timeline.py). Preview: clipe sob o playhead (vídeo ou
    frame do bruto via /api/pro/thumb) + legenda ativa + zoom interpolado. */
 const PRO_KEY = "bebezao-pro-timeline";
+const PRO_PROJECT_KEY = "bebezao-pro-project";
 let proState = { enabled: false, video_clips: [], captions: [], zoom_keyframes: [], sfx: [] };
+let proProject = null; // {params, source, generated_at} do Automático
 let proSel = null; // {kind: video|caption|zoom|sfx, index}
 let proPlayhead = 0;
 let proPlaying = false;
@@ -1703,7 +1707,23 @@ function proLoad() {
   try {
     const saved = JSON.parse(localStorage.getItem(PRO_KEY) || "null");
     if (saved && typeof saved === "object") proState = { ...proState, ...saved };
+    const project = JSON.parse(localStorage.getItem(PRO_PROJECT_KEY) || "null");
+    if (project && typeof project === "object" && project.params) proProject = project;
   } catch (e) { /* estado novo */ }
+}
+function proSaveProject() {
+  try {
+    if (proProject) localStorage.setItem(PRO_PROJECT_KEY, JSON.stringify(proProject));
+    else localStorage.removeItem(PRO_PROJECT_KEY);
+  } catch (e) {}
+}
+function proSyncManualFields() {
+  const params = proProject?.params;
+  if (!params) return;
+  if ($("manualAudio") && params.audio_file) $("manualAudio").value = params.audio_file;
+  if ($("manualProject")) $("manualProject").value = params.project_name || "";
+  if ($("manualPreset") && params.preset_key) $("manualPreset").value = params.preset_key;
+  if ($("manualFps") && params.fps) $("manualFps").value = String(params.fps);
 }
 function proSave() {
   try { localStorage.setItem(PRO_KEY, JSON.stringify(proState)); } catch (e) {}
@@ -1759,6 +1779,7 @@ function proOnLibrary(data) {
     (data.audios || []).length ? null : "(nenhum áudio em musicas/)");
   if ($("manualPreset") && data.presets) setSelectOptions($("manualPreset"),
     Object.entries(data.presets).map(([value, cfg]) => ({ value, label: cfg.label })));
+  proSyncManualFields();
   if (typeof syncIosSelects === "function") syncIosSelects();
 }
 
@@ -2200,11 +2221,12 @@ function initPro() {
     const pro = proPayload();
     if (!pro) { $("proMsg").textContent = "Adicione pelo menos um clipe na V1."; return; }
     const payload = {
+      ...(proProject?.params || {}),
       audio_file: $("manualAudio").value,
       project_name: $("manualProject").value || "manual",
       preset_key: $("manualPreset").value || undefined,
       fps: Number($("manualFps").value) || 30,
-      audio_start: 0,
+      audio_start: proProject?.params?.audio_start ?? 0,
       target_duration: Math.max(3, proContentDuration()),
       raw_videos: [...new Set(proState.video_clips.map((c) => c.source))],
       pro_timeline: pro,
@@ -2245,6 +2267,58 @@ function initPro() {
   pv.addEventListener("loadeddata", syncPoster);
   pv.addEventListener("canplay", syncPoster);
   pv.addEventListener("error", syncPoster, true);
+  const syncProjectField = (id, key, cast) => {
+    $(id)?.addEventListener("change", () => {
+      if (!proProject?.params) return;
+      proProject.params[key] = cast ? cast($(id).value) : $(id).value;
+      proSaveProject();
+    });
+  };
+  syncProjectField("manualAudio", "audio_file");
+  syncProjectField("manualProject", "project_name");
+  syncProjectField("manualPreset", "preset_key");
+  syncProjectField("manualFps", "fps", Number);
+  $("btnBackAuto")?.addEventListener("click", () => setMode("auto"));
+  $("btnOpenManual")?.addEventListener("click", async () => {
+    const btn = $("btnOpenManual");
+    if (proState.video_clips.length && !confirm(
+      "Substituir a timeline atual do Manual pelo projeto gerado " +
+      "destes parâmetros do Automático?")) return;
+    const params = collectRenderPayload();
+    delete params.pro_timeline;
+    btn.disabled = true;
+    const label = btn.textContent;
+    btn.textContent = "Gerando projeto…";
+    try {
+      const res = await fetch("/api/project/from-auto", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ params }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "falha ao gerar o projeto");
+      proState = { ...data.pro_timeline, enabled: true };
+      proProject = { params: data.params, source: "auto",
+                     generated_at: new Date().toISOString() };
+      proSel = null;
+      proPlayhead = 0;
+      proSave();
+      proSaveProject();
+      proSyncManualFields();
+      setMode("manual");
+      const s = data.summary || {};
+      $("proMsg").textContent =
+        `Projeto do Automático: ${s.video_clips || 0} clipes · ` +
+        `${s.captions || 0} legendas · ${s.zoom_keyframes || 0} keyframes · ` +
+        `${s.sfx || 0} SFX — edite e renderize, ou volte sem perder nada.` +
+        ((data.warnings || []).length ? " " + data.warnings.join(" ") : "");
+      proRender();
+    } catch (err) {
+      $("logBox").textContent = `Erro ao gerar projeto p/ o Manual: ${err.message}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = label;
+    }
+  });
   proRender();
   proRefreshQueue();
   setInterval(proRefreshQueue, 3000);

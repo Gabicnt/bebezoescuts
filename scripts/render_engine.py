@@ -287,6 +287,314 @@ def _yolo_person_center(video_path: Path, at_sec: float, log: Callable[[str], No
         return None
 
 
+def _generated_zoom_keyframes(
+    segments: list[tuple[float, float]],
+    effects: dict[str, Any],
+    kick_times: list[float],
+    target_duration: float,
+) -> tuple[list[dict[str, Any]], set[str]]:
+    """Zoom/jump/boom do Automático viram keyframes editáveis do Manual.
+
+    Devolve (keyframes, efeitos representados). Quem foi representado é
+    desligado no snapshot do projeto p/ não aplicar duas vezes no render
+    do Manual — editar o keyframe passa a mandar no efeito.
+    """
+    def _on(key: str) -> bool:
+        v = effects.get(key)
+        return bool(v) and v != "none"
+
+    def _num(key: str, default: float) -> float:
+        try:
+            return float(effects.get(key, default))
+        except (TypeError, ValueError):
+            return default
+
+    represented: set[str] = set()
+    zoom_amount = max(0.0, min(0.35, _num("zoom_amount", 0.12))) if _on("zoom") else 0.0
+    jump = 0.0
+    if _on("jump_cut"):
+        jump = max(0.0, min(0.18, (_num("jump_factor", 2.0) - 1.0) * 0.06))
+    boom = 0.0
+    if _on("beat_boom"):
+        boom = max(0.0, min(0.15, _num("boom_intensity", 0.06)))
+    if zoom_amount:
+        represented.add("zoom")
+    if jump:
+        represented.add("jump_cut")
+    if boom:
+        represented.add("beat_boom")
+    if not represented or not segments:
+        return [], represented
+
+    # Valor base em cada instante: push-in do zoom (reinicia por corte,
+    # como no ffmpeg_builder) × punch alternado do jump.
+    avg_dur = max(0.1, target_duration / len(segments))
+    per_segment = 1 < len(segments) <= 32
+
+    def base_at(time_: float) -> float:
+        value = 1.0
+        if zoom_amount:
+            if per_segment:
+                seg_start = max((s for s, _e in segments if s <= time_ + 1e-6),
+                                default=0.0)
+                local = time_ - seg_start
+            else:
+                local = time_
+            span = avg_dur if per_segment else max(0.1, target_duration)
+            value *= 1.0 + zoom_amount * min(1.0, max(0.0, local) / span)
+        if jump:
+            idx = sum(1 for s, _e in segments[1:] if time_ >= s - 1e-6)
+            if idx % 2:
+                value *= 1.0 + jump
+        return round(min(3.0, value), 3)
+
+    points: dict[float, dict[str, Any]] = {}
+
+    def put(time_: float, value: float, easing: str) -> None:
+        time_ = round(max(0.0, min(target_duration, time_)), 3)
+        points[time_] = {"time": time_, "value": round(min(3.0, value), 3),
+                         "easing": easing}
+
+    easing = "linear" if zoom_amount else "step"
+    put(0.0, base_at(0.0), easing)
+    if per_segment or jump:
+        for start, end in segments:
+            put(start, base_at(start), easing)
+            if zoom_amount and per_segment:
+                put(min(end, start + avg_dur), base_at(min(end, start + avg_dur)),
+                    "step" if jump else "linear")
+    put(target_duration, base_at(target_duration), easing)
+    if boom:
+        beats = [b for b in kick_times if 0.0 <= b < target_duration]
+        if not beats:  # sem kick detectado: pulso nas fronteiras de corte
+            beats = [s for s, _e in segments[1:]]
+        # Teto de keyframes da timeline: afina os pulsos se precisar.
+        room = max(0, (128 - len(points)) // 2)
+        if len(beats) > room and room:
+            step = len(beats) / room
+            beats = [beats[int(i * step)] for i in range(room)]
+        for beat in beats[:room]:
+            put(beat, base_at(beat) * (1.0 + boom), "ease_in_out")
+            put(beat + 0.18, base_at(beat + 0.18), easing)
+    keyframes = [points[k] for k in sorted(points)][:128]
+    if len(keyframes) == 1 and keyframes[0]["value"] <= 1.001:
+        return [], represented
+    return keyframes, represented
+
+
+def generate_auto_project(params: dict[str, Any]) -> dict[str, Any]:
+    """Automático -> projeto editável do Manual, sem renderizar.
+
+    Reusa o mesmo planejamento do render (preset de estilo, legendas,
+    kick, plan_cut_timeline, assign_clean_clips com a mesma seed) e
+    devolve {pro_timeline, params, summary, warnings}: a timeline com
+    clipes/legendas/keyframes de zoom/SFX editáveis e o snapshot dos
+    parâmetros do Automático p/ o Manual renderizar sem perder nada
+    (efeitos convertidos em keyframe são desligados no snapshot).
+    """
+    if not isinstance(params, dict):
+        raise ValueError("Parâmetros do Automático inválidos.")
+    logs: list[str] = []
+    params = _apply_style_preset(dict(params), logs.append)
+    params.pop("pro_timeline", None)
+    effects: dict[str, Any] = dict(params.get("effects")) if isinstance(params.get("effects"), dict) else {}
+    for toggle in ("shake", "zoom", "beat_boom", "flash_beat", "jump_cut", "kinetic_lyric"):
+        if params.get(toggle) is not None:
+            effects.setdefault(toggle, params[toggle])
+    effects = _normalize_ui_effects(effects)
+    threads = max(1, int(params.get("threads", 2) or 2))
+    priority_mode = str(params.get("priority_mode", "below_normal"))
+
+    def _inside(folder: Path, rel: str, label: str) -> Path:
+        root = folder.resolve()
+        path = (root / rel).resolve()
+        if root not in path.parents or not path.is_file():
+            raise FileNotFoundError(f"{label} nao encontrado: {rel}")
+        return path
+
+    audio_rel = str(params.get("audio_file") or "").strip()
+    if not audio_rel:
+        raise ValueError("Selecione um arquivo de audio no Automático primeiro.")
+    audio_path = _inside(DIRS["musicas"], audio_rel, "Audio")
+    srt_rel = str(params.get("srt_file") or "").strip()
+    srt_path = _inside(DIRS["musicas"], srt_rel, "Legenda") if srt_rel else None
+    kick_rel = str(params.get("kick_file") or "").strip()
+    kick_path = _inside(DIRS["musicas"], kick_rel, "Stem de kick") if kick_rel else None
+
+    selected_raws = params.get("raw_videos") or []
+    if selected_raws:
+        raw_videos = [_inside(DIRS["brutos"], str(r), "Video bruto")
+                      for r in selected_raws if str(r).strip()]
+    else:
+        raw_videos = sorted(
+            p for p in DIRS["brutos"].rglob("*")
+            if p.is_file() and p.suffix.lower() in VIDEO_EXTENSIONS
+        )
+    if not raw_videos:
+        raise ValueError("Nenhum video bruto encontrado na pasta de dados (brutos/).")
+
+    audio_meta = probe_media(audio_path, priority_mode=priority_mode)
+    audio_start = max(0.0, float(params.get("audio_start", 0.0) or 0.0))
+    req_duration = float(params.get("target_duration", 0.0) or 0.0)
+    avail_audio = max(1.0, float(audio_meta["duration"]) - audio_start)
+    target_duration = round(
+        min(avail_audio, req_duration) if req_duration > 0
+        else min(avail_audio, 30.0), 3)
+
+    if srt_path and srt_path.suffix.lower() in (".lrc", ".txt"):
+        srt_cues = [
+            c for c in _parse_lrc_or_txt(srt_path, audio_start + target_duration)
+            if c["end"] > audio_start and c["start"] < audio_start + target_duration
+        ]
+        for cue in srt_cues:
+            cue["start"] = round(max(0.0, cue["start"] - audio_start), 3)
+            cue["end"] = round(min(target_duration, cue["end"] - audio_start), 3)
+        srt_cues = [c for c in srt_cues if c["end"] > c["start"]]
+    else:
+        srt_cues = parse_srt(srt_path, audio_start=audio_start,
+                             target_duration=target_duration) if srt_path else []
+    inline_subs = params.get("subtitles")
+    if isinstance(inline_subs, list) and inline_subs:
+        srt_cues = [
+            {"start": max(0.0, float(c.get("start", 0)) - audio_start),
+             "end": max(0.0, float(c.get("end", 0)) - audio_start),
+             "text": str(c.get("text", ""))}
+            for c in inline_subs
+            if isinstance(c, dict) and str(c.get("text", "")).strip()
+        ]
+        srt_cues = [c for c in srt_cues
+                    if c["end"] > c["start"] and c["start"] < target_duration]
+    subtitle_mode = str(
+        params.get("subtitle_mode")
+        or ("kinetic" if effects.get("kinetic_lyric") else "normal")
+    ).lower()
+    if subtitle_mode in ("none", "off", "sem_legenda"):
+        srt_cues = []
+
+    sync_mode = str(params.get("sync_mode", "srt"))
+    kick_times: list[float] = []
+    beat_effects = [k for k in ("beat_boom", "flash_beat", "jump_cut")
+                    if effects.get(k)]
+    if sync_mode in ("kick", "hybrid") or beat_effects:
+        kick_times = detect_kick_onsets(
+            audio_path=kick_path or audio_path,
+            audio_start=audio_start,
+            duration=target_duration,
+            is_kick_stem=kick_path is not None,
+            min_gap=float(params.get("min_cut_dur", 0.85)),
+            threads=threads,
+            priority_mode=priority_mode,
+        )
+
+    min_cut_dur = max(0.35, float(params.get("min_cut_dur", 0.85)))
+    max_cut_dur = max(min_cut_dur + 0.4, float(params.get("max_cut_dur", 3.6)))
+    timeline = plan_cut_timeline(
+        target_duration=target_duration,
+        srt_cues=srt_cues,
+        kick_times=kick_times,
+        sync_mode=sync_mode,
+        min_cut_dur=min_cut_dur,
+        max_cut_dur=max_cut_dur,
+    )
+    assignments = assign_clean_clips(
+        timeline=timeline,
+        raw_videos=raw_videos,
+        anti_dirty_cut=bool(params.get("anti_dirty_cut", True)),
+        scene_threshold=float(params.get("scene_threshold", 0.32)),
+        margin_after_cut=float(params.get("margin_after_cut", 0.45)),
+        margin_before_cut=float(params.get("margin_before_cut", 0.35)),
+        threads=threads,
+        priority_mode=priority_mode,
+        seed=int(params.get("seed", 0) or 0),
+    )
+
+    brutos_root = DIRS["brutos"].resolve()
+    video_clips = []
+    for a in assignments:
+        duration = round(float(a["duration"]), 3)
+        take = float(a.get("src_take_dur") or duration)
+        video_clips.append({
+            "source": a["src_path"].resolve().relative_to(brutos_root).as_posix(),
+            "start": round(float(a["out_start"]), 3),
+            "duration": duration,
+            "source_start": round(float(a["src_start"]), 3),
+            "speed": round(max(0.25, min(4.0, take / duration if duration else 1.0)), 3),
+            "label": a["src_path"].stem,
+        })
+    captions = [
+        {"start": round(float(c["start"]), 3),
+         "end": round(min(float(c["end"]), target_duration), 3),
+         "text": str(c["text"])}
+        for c in srt_cues if float(c["start"]) < target_duration
+    ]
+    captions = [c for c in captions if c["end"] > c["start"]]
+
+    zoom_keyframes, represented = _generated_zoom_keyframes(
+        timeline, effects, kick_times, target_duration)
+
+    warnings: list[str] = []
+    sfx: list[dict[str, Any]] = []
+    sfx_rel = str(params.get("sfx_file") or "").strip()
+    if sfx_rel:
+        _inside(DIRS["musicas"], sfx_rel, "SFX")
+        starts = [c["start"] for c in video_clips[1:]]
+        if len(starts) > 64:
+            step = len(starts) / 64
+            starts = [starts[int(i * step)] for i in range(64)]
+        sfx = [{"source": sfx_rel, "start": round(s, 3), "duration": 0.6,
+                "volume": 0.8, "label": Path(sfx_rel).stem} for s in starts]
+        if not sfx:
+            warnings.append("SFX escolhido, mas só há um corte: nada p/ marcar.")
+    else:
+        warnings.append(
+            "Sem SFX gerado: escolha um SFX nos cortes no Automático "
+            "ou adicione na trilha A1 do Manual.")
+    if represented:
+        warnings.append(
+            "Zoom/jump/boom viraram keyframes editáveis e foram "
+            "desligados no projeto p/ não aplicar duas vezes.")
+    if effects.get("flash_beat"):
+        warnings.append(
+            "Flash no beat continua como efeito do projeto "
+            "(não vira item de timeline).")
+
+    # Snapshot: mesmos parâmetros, com o que virou keyframe desligado.
+    snapshot = json.loads(json.dumps(params))
+    snap_effects = dict(snapshot.get("effects")) if isinstance(snapshot.get("effects"), dict) else {}
+    if "zoom" in represented:
+        snap_effects["zoom"] = False
+        snapshot["zoom"] = False
+    if "jump_cut" in represented:
+        snap_effects["jump"] = 0
+        snap_effects["jump_cut"] = False
+        snapshot["jump_cut"] = False
+    if "beat_boom" in represented:
+        snap_effects["boom"] = 0
+        snap_effects["beat_boom"] = False
+        snapshot["beat_boom"] = False
+    if snap_effects:
+        snapshot["effects"] = snap_effects
+    snapshot["target_duration"] = target_duration
+
+    pro = normalize_pro_timeline({
+        "enabled": True,
+        "video_clips": video_clips,
+        "captions": captions,
+        "zoom_keyframes": zoom_keyframes,
+        "sfx": sfx,
+    })
+    if not pro["video_clips"]:
+        raise ValueError("O Automático não gerou nenhum corte p/ abrir no Manual.")
+    return {
+        "ok": True,
+        "pro_timeline": pro,
+        "params": snapshot,
+        "summary": pro_summary(pro),
+        "warnings": warnings,
+        "logs": logs,
+    }
+
+
 @dataclass
 class RenderJobState:
     job_id: str

@@ -28,7 +28,7 @@
   <nav class="mode-tabs" role="tablist" aria-label="Modo de edição">
     <button type="button" role="tab" data-mode="auto" class="active" aria-selected="true">Automático</button>
     <button type="button" role="tab" data-mode="manual" aria-selected="false">Manual</button>
-    <span class="mode-hint" id="modeHint">Fluxo normal: mídia, letra, preset e render automático.</span>
+    <span class="mode-hint" id="modeHint">Fluxo normal: mídia, letra, preset e render automático — ou gere o projeto e edite no Manual.</span>
   </nav>
 
   <main class="layout" id="autoView">
@@ -81,6 +81,10 @@
             <div class="field">
               <label for="kickFile">Stem de Kick/Beat opcional (<code>musicas\</code>)</label>
               <select id="kickFile"></select>
+            </div>
+            <div class="field">
+              <label for="sfxFile">SFX nos cortes (opcional, <code>musicas\</code>)</label>
+              <select id="sfxFile"></select>
             </div>
             <div class="field">
               <label for="projectName">Nome do projeto</label>
@@ -586,7 +590,9 @@
         </section>
 
         <div class="submit-bar" id="renderBar">
-          <button type="submit" id="btnRender" class="btn btn-primary">Renderizar Video</button>          <button type="button" id="btnCancel" class="btn btn-danger" disabled>Cancelar</button>
+          <button type="submit" id="btnRender" class="btn btn-primary">Renderizar Video</button>
+          <button type="button" id="btnOpenManual" class="btn" title="Gera clipes, legendas, zoom e SFX destes parâmetros e abre editável no Manual">Gerar e editar no Manual</button>
+          <button type="button" id="btnCancel" class="btn btn-danger" disabled>Cancelar</button>
         </div>
       </form>
     </section>
@@ -643,6 +649,7 @@
   <main class="manual-layout" id="manualView" hidden>
     <section class="pro-editor" id="proSection" aria-label="Manual — Timeline multitrilha">
       <div class="pro-menubar">
+        <button type="button" id="btnBackAuto" class="pro-btn" title="Volta ao Automático sem perder a timeline nem os parâmetros">← Automático</button>
         <span class="pro-appname">Manual</span>
         <label class="pro-menu-field">Projeto
           <input type="text" id="manualProject" placeholder="nome do projeto" /></label>

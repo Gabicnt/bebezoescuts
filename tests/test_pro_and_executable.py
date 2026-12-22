@@ -292,3 +292,89 @@ class ManualThumbTest(unittest.TestCase):
             self.assertIsNone(server._pro_thumb("nao-existe.mp4", 0))
         finally:
             raw.unlink(missing_ok=True)
+
+
+class AutoProjectTest(unittest.TestCase):
+    def test_zoom_jump_boom_become_keyframes(self) -> None:
+        from scripts.render_engine import _generated_zoom_keyframes
+
+        segments = [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)]
+        kfs, represented = _generated_zoom_keyframes(
+            segments,
+            {"zoom": True, "zoom_amount": 0.12, "jump_cut": True,
+             "jump_factor": 2.0, "beat_boom": True, "boom_intensity": 0.06},
+            [1.0, 2.0], 3.0)
+        self.assertEqual(represented, {"zoom", "jump_cut", "beat_boom"})
+        self.assertTrue(kfs)
+        self.assertGreater(max(k["value"] for k in kfs), 1.1)
+        # sem efeito de zoom: nenhum keyframe, nada representado
+        kfs, represented = _generated_zoom_keyframes(segments, {}, [], 3.0)
+        self.assertEqual(kfs, [])
+        self.assertEqual(represented, set())
+
+    def test_generate_from_auto_params(self) -> None:
+        import shutil
+        import subprocess
+
+        if not shutil.which("ffmpeg"):
+            self.skipTest("sem ffmpeg")
+        from scripts import render_engine
+        from scripts.config import DIRS
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for name in ("musicas", "brutos", "presets"):
+                (base / name).mkdir()
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "sine=frequency=440:duration=6",
+                 str(base / "musicas" / "musica.wav")], check=True)
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "sine=frequency=1200:duration=1",
+                 str(base / "musicas" / "whoosh.wav")], check=True)
+            subprocess.run(
+                ["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                 "-i", "testsrc2=size=360x640:rate=30:duration=8",
+                 "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                 str(base / "brutos" / "clipe.mp4")], check=True)
+            (base / "musicas" / "legenda.srt").write_text(
+                "1\n00:00:00,000 --> 00:00:01,500\nprimeira frase\n\n"
+                "2\n00:00:01,500 --> 00:00:03,000\nsegunda frase\n",
+                encoding="utf-8")
+            saved = {k: DIRS[k] for k in ("musicas", "brutos", "presets")}
+            DIRS.update({k: base / k for k in saved})
+            try:
+                result = render_engine.generate_auto_project({
+                    "audio_file": "musica.wav",
+                    "srt_file": "legenda.srt",
+                    "sfx_file": "whoosh.wav",
+                    "project_name": "teste-auto",
+                    "target_duration": 3,
+                    "raw_videos": ["clipe.mp4"],
+                    "sync_mode": "srt",
+                    "min_cut_dur": 0.85,
+                    "max_cut_dur": 3.6,
+                    "anti_dirty_cut": False,
+                    "seed": 7,
+                    "effects": {"zoom": True},
+                })
+            finally:
+                DIRS.update(saved)
+            pro = result["pro_timeline"]
+            self.assertTrue(pro["enabled"])
+            self.assertGreaterEqual(len(pro["video_clips"]), 2)
+            self.assertEqual(pro["video_clips"][0]["start"], 0)
+            self.assertTrue(all(c["source"] == "clipe.mp4"
+                                for c in pro["video_clips"]))
+            self.assertEqual(len(pro["captions"]), 2)
+            self.assertTrue(pro["zoom_keyframes"])
+            # SFX em cada fronteira de corte (menos o primeiro clipe)
+            self.assertEqual(len(pro["sfx"]), len(pro["video_clips"]) - 1)
+            self.assertTrue(all(s["source"] == "whoosh.wav" for s in pro["sfx"]))
+            # snapshot sem perder parametros e sem zoom duplicado
+            self.assertEqual(result["params"]["audio_file"], "musica.wav")
+            self.assertEqual(result["params"]["project_name"], "teste-auto")
+            self.assertFalse(result["params"]["effects"]["zoom"])
+            # timeline gerada passa na validacao do render
+            normalize_pro_timeline(pro)
