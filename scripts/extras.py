@@ -149,7 +149,7 @@ def _map_preset(slug: str, data: dict[str, Any]) -> dict[str, Any]:
     min_cut = round(_clamp(min_cut, 0.35, 10.0), 3)
     max_cut = round(_clamp(min_cut * 4.0, min_cut + 0.4, 6.0), 3)
 
-    # Legenda ("none" = sem legenda nenhuma, ex. Yabujin)
+    # Legenda ("none" = sem legenda nenhuma)
     if str(style.get("subtitle_mode") or data.get("subtitle_mode") or "").lower() in ("none", "off", "sem_legenda"):
         subtitle_mode = "none"
     elif str(style.get("subtitle_mode") or "").startswith("motion-"):

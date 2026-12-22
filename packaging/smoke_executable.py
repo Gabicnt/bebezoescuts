@@ -63,7 +63,7 @@ def main() -> None:
         data = Path(tmp) / "dados"
         # Preset oficial velho sem manifesto: tem que atualizar + backup.
         (data / "presets").mkdir(parents=True)
-        (data / "presets" / "yabujin.json").write_text('{"velho": true}', encoding="utf-8")
+        (data / "presets" / "noticia-limpa.json").write_text('{"velho": true}', encoding="utf-8")
         env = dict(os.environ, BEBEZAO_DATA_DIR=str(data))
         proc = subprocess.Popen(
             [exe, "--no-browser", "--port", str(args.port)],
@@ -88,9 +88,9 @@ def main() -> None:
             assert "Automático" in ui and "Manual" in ui, "abas sem nome"
             print("UI com abas Automático/Manual ok")
 
-            preset = json.loads((data / "presets" / "yabujin.json").read_text(encoding="utf-8"))
+            preset = json.loads((data / "presets" / "noticia-limpa.json").read_text(encoding="utf-8"))
             assert preset != {"velho": True}, "preset oficial nao atualizou"
-            assert list((data / "presets").glob(".backup-*/yabujin.json")), "sem backup do preset"
+            assert list((data / "presets").glob(".backup-*/noticia-limpa.json")), "sem backup do preset"
             print("preset oficial atualizado com backup ok")
 
             # Segunda abertura: reusa, sai sozinha e NAO mata a primeira.

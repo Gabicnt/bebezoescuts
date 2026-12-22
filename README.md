@@ -25,8 +25,8 @@ Abre em `http://127.0.0.1:8765`. Pastas: `musicas/` (áudio + .srt),
   (9:16 Turbo + CTA Spotify) e Projeto 2 (4:5 minimalista), presets salvos
   do usuário, monitor SSE com progresso/ETA/log, cache de cenas/áudio.
 - Portado do Bebezão (Bugs-Appettit): presets de estilo (I won't kinetic,
-  Yabujin aesthetic lo-fi 1616, notícia limpa, mapa/rota, timelapse, void
-  spotlight, motion premium, Açoguibo, Rosário, padrão) com descrição/custo;
+  notícia limpa, mapa/rota, timelapse, void spotlight, motion premium,
+  Açoguibo, Rosário, padrão) com descrição/custo;
   legenda semântica
   (`**palavra**`), progressiva e kinetic palavra por palavra (cores/emoji
   opcionais); efeitos pixelate/nitidez/grão/flash/salto/boom/shake/squash/

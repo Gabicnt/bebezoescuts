@@ -147,27 +147,88 @@ class LauncherSeedTest(unittest.TestCase):
             data = Path(tmp) / "data"
             (resources / "presets").mkdir(parents=True)
             (data / "presets").mkdir(parents=True)
-            (resources / "presets" / "yabujin.json").write_text('{"v":2}', encoding="utf-8")
-            (data / "presets" / "yabujin.json").write_text('{"v":1}', encoding="utf-8")
+            (resources / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
+            (data / "presets" / "oficial.json").write_text('{"v":1}', encoding="utf-8")
 
             # Sem manifesto (instalacao antiga): atualiza + backup.
             counts = launcher._seed_official(resources, data)
-            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"v":2}')
+            self.assertEqual((data / "presets" / "oficial.json").read_text(), '{"v":2}')
             self.assertEqual(counts["backed_up"], 1)
-            self.assertTrue(list((data / "presets").glob(".backup-*/yabujin.json")))
+            self.assertTrue(list((data / "presets").glob(".backup-*/oficial.json")))
 
             # Usuario mexeu depois: preserva mesmo com oficial novo.
-            (data / "presets" / "yabujin.json").write_text('{"meu":1}', encoding="utf-8")
-            (resources / "presets" / "yabujin.json").write_text('{"v":3}', encoding="utf-8")
+            (data / "presets" / "oficial.json").write_text('{"meu":1}', encoding="utf-8")
+            (resources / "presets" / "oficial.json").write_text('{"v":3}', encoding="utf-8")
             counts = launcher._seed_official(resources, data)
-            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"meu":1}')
+            self.assertEqual((data / "presets" / "oficial.json").read_text(), '{"meu":1}')
             self.assertEqual(counts["preserved"], 1)
 
             # Nao mexeu (volta ao oficial semeado): atualiza.
-            (data / "presets" / "yabujin.json").write_text('{"v":2}', encoding="utf-8")
+            (data / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
             counts = launcher._seed_official(resources, data)
-            self.assertEqual((data / "presets" / "yabujin.json").read_text(), '{"v":3}')
+            self.assertEqual((data / "presets" / "oficial.json").read_text(), '{"v":3}')
             self.assertEqual(counts["updated"], 1)
+
+    def test_retired_official_preset_is_removed(self) -> None:
+        import launcher
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = Path(tmp) / "res"
+            data = Path(tmp) / "data"
+            (resources / "presets").mkdir(parents=True)
+            (data / "presets").mkdir(parents=True)
+            (resources / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
+            (data / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
+            (data / "presets" / "aposentado.json").write_text('{"v":1}', encoding="utf-8")
+            (data / "presets" / "meu.json").write_text(
+                '{"name": "meu", "settings": {}}', encoding="utf-8")
+            launcher._seed_official(resources, data)
+
+            # Oficial sai do executável: some da pasta de dados, o
+            # preset do usuário (com "settings") fica.
+            (resources / "presets" / "oficial.json").unlink()
+            counts = launcher._seed_official(resources, data)
+            self.assertFalse((data / "presets" / "oficial.json").exists())
+            self.assertEqual(counts["removed"], 1)
+            self.assertTrue((data / "presets" / "meu.json").exists())
+
+    def test_retired_official_with_user_edit_is_preserved(self) -> None:
+        import launcher
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = Path(tmp) / "res"
+            data = Path(tmp) / "data"
+            (resources / "presets").mkdir(parents=True)
+            (data / "presets").mkdir(parents=True)
+            (resources / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
+            launcher._seed_official(resources, data)
+            (data / "presets" / "oficial.json").write_text('{"meu":1}', encoding="utf-8")
+            (resources / "presets" / "oficial.json").unlink()
+            counts = launcher._seed_official(resources, data)
+            self.assertEqual(
+                (data / "presets" / "oficial.json").read_text(), '{"meu":1}')
+            self.assertEqual(counts["preserved"], 1)
+            self.assertEqual(counts["removed"], 0)
+
+    def test_legacy_install_retires_style_preset_to_backup(self) -> None:
+        import launcher
+
+        with tempfile.TemporaryDirectory() as tmp:
+            resources = Path(tmp) / "res"
+            data = Path(tmp) / "data"
+            (resources / "presets").mkdir(parents=True)
+            (data / "presets").mkdir(parents=True)
+            (resources / "presets" / "oficial.json").write_text('{"v":2}', encoding="utf-8")
+            # Sem manifesto: estilo aposentado + preset do usuário.
+            (data / "presets" / "aposentado.json").write_text('{"v":1}', encoding="utf-8")
+            (data / "presets" / "meu.json").write_text(
+                '{"name": "meu", "settings": {}}', encoding="utf-8")
+            counts = launcher._seed_official(resources, data)
+            self.assertFalse((data / "presets" / "aposentado.json").exists())
+            self.assertTrue(
+                list((data / "presets").glob(".backup-*/aposentado.json")))
+            self.assertTrue((data / "presets" / "meu.json").exists())
+            self.assertEqual(counts["removed"], 1)
 
 
 class RenderQueueTest(unittest.TestCase):

@@ -11,7 +11,9 @@ na pasta de dados. Arquivo oficial que o usuário não mexeu atualiza
 junto com o executável; arquivo mexido é preservado. Sem manifesto
 (instalação antiga), o arquivo diferente é guardado em
 `presets/.backup-<data>/` antes de atualizar — correção de preset
-chega sem apagar ajuste de ninguém. ui/ sempre atualiza.
+chega sem apagar ajuste de ninguém. Oficial que saiu do executável é
+aposentado: sem ajuste, some da pasta de dados; com ajuste, fica como
+arquivo do usuário. ui/ sempre atualiza.
 
 Startup: se já houver um Bebezão saudável na porta, reusa (abre o
 navegador e sai, sem matar processo nenhum); se a porta estiver com
@@ -100,16 +102,21 @@ def _seed_official(resources: Path, data: Path) -> dict[str, int]:
     except (OSError, ValueError):
         manifest = {}
     had_manifest = bool(manifest)
-    counts = {"copied": 0, "updated": 0, "preserved": 0, "backed_up": 0}
+    counts = {"copied": 0, "updated": 0, "preserved": 0, "backed_up": 0,
+              "removed": 0}
     stamp = time.strftime("%Y%m%d-%H%M%S")
+    bundled: set[str] = set()
+    folders_present: set[str] = set()
     for folder in ("presets", "assets"):
         src_root = resources / folder
         if not src_root.is_dir():
             continue
+        folders_present.add(folder)
         for item in sorted(src_root.rglob("*")):
             if not item.is_file() or "__pycache__" in item.parts:
                 continue
             rel = f"{folder}/{item.relative_to(src_root).as_posix()}"
+            bundled.add(rel)
             target = data / rel
             bundled_hash = _sha256(item)
             if not target.exists():
@@ -136,6 +143,37 @@ def _seed_official(resources: Path, data: Path) -> dict[str, int]:
             shutil.copy2(item, target)
             manifest[rel] = bundled_hash
             counts["updated"] += 1
+    # Oficial aposentado (saiu do executável): sem ajuste do usuário,
+    # remove da pasta de dados; com ajuste, vira arquivo dele.
+    for rel, seeded_hash in list(manifest.items()):
+        if rel in bundled or rel.split("/")[0] not in folders_present:
+            continue
+        target = data / rel
+        if target.is_file():
+            if _sha256(target) == seeded_hash:
+                target.unlink()
+                counts["removed"] += 1
+            else:
+                counts["preserved"] += 1
+        del manifest[rel]
+    if not had_manifest and "presets" in folders_present:
+        # Instalação antiga sem manifesto: preset de estilo (sem
+        # "settings") que não vem mais no executável vai p/ backup,
+        # p/ não continuar aparecendo na lista. Preset salvo pelo
+        # usuário (com "settings") não é tocado.
+        for item in sorted((data / "presets").glob("*.json")):
+            if f"presets/{item.name}" in bundled:
+                continue
+            try:
+                payload = json.loads(item.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(payload, dict) and "settings" not in payload:
+                backup = data / "presets" / f".backup-{stamp}" / item.name
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(item), str(backup))
+                counts["backed_up"] += 1
+                counts["removed"] += 1
     try:
         manifest_path.write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True),
@@ -154,10 +192,12 @@ def _prepare() -> Path:
     if resources.resolve() != data.resolve():
         _seed_overwrite(resources / "ui", data / "ui")
         counts = _seed_official(resources, data)
-        if counts["updated"] or counts["backed_up"] or counts["preserved"]:
+        if any(counts[k] for k in ("updated", "backed_up", "preserved",
+                                   "removed")):
             print(
                 "Arquivos oficiais: "
                 f"{counts['updated']} atualizado(s), "
+                f"{counts['removed']} aposentado(s) removido(s), "
                 f"{counts['preserved']} ajuste(s) seu(s) preservado(s), "
                 f"{counts['backed_up']} backup(s) em presets/.backup-*"
             )

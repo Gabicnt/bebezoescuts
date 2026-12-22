@@ -485,7 +485,7 @@ def run_render_pipeline(
             subtitle_mode = "normal"
             state.add_log("Legenda da Timeline Pro ligada (modo sem legenda ignorado).")
         if subtitle_mode in ("none", "off", "sem_legenda"):
-            # Sem legenda (ex. Yabujin): ignora .srt/letra inline e corta
+            # Sem legenda (subtitle_mode none): ignora .srt/letra inline e corta
             # só no beat, sem frase guiando corte nem texto no .ass.
             if srt_cues:
                 state.add_log(f"Sem legenda: {len(srt_cues)} frases ignoradas (modo none).")

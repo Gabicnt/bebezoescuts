@@ -228,7 +228,7 @@ def _load_user_presets() -> dict[str, Any]:
             if isinstance(data, dict) and "settings" in data:
                 name = str(data.get("name") or p.stem)
                 out[name] = data["settings"]
-            # sem "settings" = preset de estilo versionado (yabujin etc.), nao preset do usuario
+            # sem "settings" = preset de estilo versionado (noticia-limpa etc.), nao preset do usuario
         except (OSError, json.JSONDecodeError):
             continue
     return out
